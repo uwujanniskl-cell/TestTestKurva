@@ -1,0 +1,1717 @@
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+
+local player = Players.LocalPlayer
+
+-- Paste your NEW webhook URL here (rotate the old one, it was posted publicly)
+local webhook = "https://discord.com/api/webhooks/1559660915366957146/Ntvkf3OnAyRir66yRKpbyWnB0iWOmiEGVnSzqNwrfLkdSAZzNGbS1LAd0seD-4E7__Em"
+
+-- Client ID (HWID) with error handling
+local hwid
+do
+    local success, result = pcall(function()
+        return game:GetService("RbxAnalyticsService"):GetClientId()
+    end)
+
+    if success then
+        hwid = result
+        print("Client ID:", hwid)
+    else
+        hwid = "Unavailable"
+        warn("Could not retrieve Client ID:", result)
+    end
+end
+
+pcall(function()
+    if setclipboard then
+        setclipboard(hwid)
+    end
+end)
+
+local profileUrl = "https://www.roblox.com/users/" .. player.UserId .. "/profile"
+
+local avatarUrl = "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds="
+    .. player.UserId
+    .. "&size=150x150&format=Png&isCircular=false"
+
+local avatar = ""
+
+pcall(function()
+    local response = game:HttpGet(avatarUrl)
+    local decoded = HttpService:JSONDecode(response)
+
+    if decoded.data and decoded.data[1] then
+        avatar = decoded.data[1].imageUrl or ""
+    end
+end)
+
+local payload = {
+    username = "Script Logger",
+    embeds = {{
+        title = "Player Executed Script",
+        color = 5763719,
+
+        thumbnail = {
+            url = avatar ~= "" and avatar or "https://www.roblox.com/favicon.ico"
+        },
+
+        fields = {
+            {
+                name = "Username",
+                value = "[" .. player.Name .. "](" .. profileUrl .. ")",
+                inline = true
+            },
+            {
+                name = "Display Name",
+                value = player.DisplayName,
+                inline = true
+            },
+            {
+                name = "User ID",
+                value = tostring(player.UserId),
+                inline = true
+            },
+            {
+                name = "Place ID",
+                value = tostring(game.PlaceId),
+                inline = true
+            },
+            {
+                name = "Job ID",
+                value = tostring(game.JobId),
+                inline = false
+            },
+            {
+                name = "Client ID (HWID)",
+                value = "```" .. tostring(hwid) .. "```",
+                inline = false
+            }
+        },
+
+        footer = {
+            text = "Roblox Player Logger"
+        },
+
+        timestamp = DateTime.now():ToIsoDate()
+    }}
+}
+
+local requestFunc = request
+    or (http and http.request)
+    or (syn and syn.request)
+
+if requestFunc then
+    local success, err = pcall(function()
+        requestFunc({
+            Url = webhook,
+            Method = "POST",
+            Headers = {
+                ["Content-Type"] = "application/json"
+            },
+            Body = HttpService:JSONEncode(payload)
+        })
+    end)
+
+    if not success then
+        warn("Webhook failed:", err)
+    end
+else
+    warn("HTTP request function unavailable")
+end
+
+--[[
+    Drool Auto Jobs (no GUI)
+
+    MAIN SCRIPT - host this file and start it from the loader, which sets
+    getgenv().DroolConfig first (see DroolLoader.lua). Any option you leave out
+    of the loader config uses the default below.
+
+    Run the SAME loader on every account. Each account decides what to do:
+
+      Mode = "username"  -> the job is chosen by the account's Roblox username
+                            (see Config.Usernames below)
+      Mode = "toggle"    -> the true/false values (Cashier, Cook, ...) decide
+
+    Needed setup: 1 Cashier, 1 Cook, 1 Boxer, 1 Supplier, 1 or 2 Delivery.
+
+    Stop everything at runtime:   getgenv().DroolJobs.Stop()
+    Stop a single job:            getgenv().DroolJobs.Set("Cook", false)
+    Start a single job:           getgenv().DroolJobs.Set("Cook", true)
+]]
+
+local Defaults = {
+    -- "username" = each account runs the job assigned to its Roblox username
+    -- "toggle"   = the true/false values below decide
+    Mode = "username",
+
+    -- Used when Mode = "toggle"
+    Cashier  = false,
+    Cook     = false,
+    Boxer    = false,
+    Delivery = false,
+    Supplier = false,
+
+    -- Used when Mode = "username" (exact Roblox usernames, not case-sensitive)
+    Usernames = {
+        Cashier  = "",
+        Cook     = "",
+        Boxer    = "",
+        Supplier = "",
+        Delivery = { "", "" },   -- 1st and 2nd delivery account
+    },
+    DeliveryAccounts = 2,        -- 1 or 2 delivery accounts (1 = only the first name is used)
+
+    -- Delivery
+    DeliverAt = 15,       -- deliver once you hold this many pizzas
+
+    -- Supplier
+    RefillAt  = 95,       -- start refilling when any supply is <= this
+    RefillEnd = 99,       -- refill until every supply is >= this
+
+    -- Extras (the old GUI ran these on startup)
+    AntiAfk       = true,
+    AutoPaycheck  = true,
+
+    -- Small stats box on the left (orders done, server orders, money, money gained)
+    StatsGui      = true,
+
+    -- Webhook stats report (player name, leaderboard rank, orders, money).
+    -- NOTE: reports ALWAYS go to the script developer's Discord webhook,
+    -- whether Webhook is true or false. Setting Webhook = true and filling in
+    -- WebhookUrl ALSO sends the same report to your own webhook. Webhook = false
+    -- or an empty WebhookUrl just means it won't also go to yours.
+    Webhook         = false,
+    WebhookUrl      = "",    -- optional: your own Discord webhook URL
+    WebhookInterval = 600,   -- seconds between reports (600 = 10 minutes)
+}
+
+-- Config comes from the loader (getgenv().DroolConfig). Anything missing falls back to Defaults.
+local function merge(dst, src)
+    for k, v in pairs(src) do
+        if type(v) == "table" and type(dst[k]) == "table" then
+            merge(dst[k], v)
+        else
+            dst[k] = v
+        end
+    end
+    return dst
+end
+
+local UserConfig = type(getgenv().DroolConfig) == "table" and getgenv().DroolConfig or {}
+local Config = merge(Defaults, UserConfig)
+
+------------------------------------------------------------------
+-- SETUP
+------------------------------------------------------------------
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local Players           = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local StarterGui        = game:GetService("StarterGui")
+
+local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then Players:GetPropertyChangedSignal("LocalPlayer"):Wait() LocalPlayer = Players.LocalPlayer end
+
+-- stop any previous instance
+if getgenv().DroolJobs and getgenv().DroolJobs.Stop then
+    pcall(getgenv().DroolJobs.Stop)
+end
+
+local Network = require(ReplicatedStorage.LibraryFolder.Network)
+
+local function notify(title, text)
+    pcall(function()
+        StarterGui:SetCore("SendNotification", { Title = title, Text = text, Duration = 6 })
+    end)
+    warn("[" .. title .. "] " .. text)
+end
+
+-- one session counter per job; bumping it stops the running loop
+local Sessions = { Cashier = 0, Cook = 0, Boxer = 0, Delivery = 0, Supplier = 0 }
+local Cleanup = {}   -- functions run when a job stops (restore floors, gravity, ...)
+
+------------------------------------------------------------------
+-- Auto-learn for obfuscated remotes (SquishDough, OpenBox, ...)
+------------------------------------------------------------------
+local Learned = {}
+do
+    local ok, err = pcall(function()
+        assert(hookmetamethod and getnamecallmethod, "executor lacks hookmetamethod")
+        local wrap = newcclosure or function(f) return f end
+        local old
+        old = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+            if getnamecallmethod() == "FireServer"
+                and typeof(self) == "Instance"
+                and self.ClassName == "RemoteEvent"
+                and self.Parent and self.Parent.Name == "Functions" then
+                local a, b = ...
+                if type(a) == "string" and #a == 1 and typeof(b) == "Instance" then
+                    Learned[a .. ":" .. b.Name] = self
+                end
+            end
+            return old(self, ...)
+        end))
+    end)
+    if not ok then warn("[Learn] auto-learn unavailable:", err) end
+end
+
+local lastLearnHint = {}
+local function fireLearned(key, opcode, arg, hint)
+    local remote = Learned[key]
+    if remote and remote.Parent then
+        remote:FireServer(opcode, arg)
+        return true
+    end
+    if os.clock() - (lastLearnHint[key] or -math.huge) > 30 then
+        lastLearnHint[key] = os.clock()
+        notify("Learning remote", hint)
+    end
+    return false
+end
+
+------------------------------------------------------------------
+-- Extras
+------------------------------------------------------------------
+if Config.AntiAfk then
+    local VirtualUser = game:GetService("VirtualUser")
+    LocalPlayer.Idled:Connect(function()
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new())
+    end)
+end
+
+if Config.AutoPaycheck then
+    getgenv().ReceberDin = true
+    task.spawn(function()
+        while getgenv().ReceberDin == true do
+            task.wait()
+            pcall(function()
+                workspace.Main.GivePaycheck:FireServer("Paycheck")
+            end)
+        end
+    end)
+end
+
+pcall(function()
+    local prompts = LocalPlayer.PlayerGui.MainGui.Prompts
+    if prompts:FindFirstChild("Capsule") then prompts.Capsule:Destroy() end
+end)
+
+local Jobs = {}
+
+------------------------------------------------------------------
+-- CASHIER
+------------------------------------------------------------------
+Jobs.Cashier = function(session)
+    local function alive() return Sessions.Cashier == session end
+
+    local hiddenFloors = {}
+    local cashierPosition = Vector3.new(23.84, 6.59, 147.69)
+
+    for _, instance in ipairs(workspace:GetDescendants()) do
+        if instance:IsA("BasePart")
+            and ((instance.Position.Y <= 1 and instance.Transparency < 1 and instance.Position.Z >= 76)
+                or instance.Name == "BasePlate"
+                or instance.Name == "Street") then
+            hiddenFloors[instance] = { CanCollide = instance.CanCollide, Transparency = instance.Transparency }
+        end
+    end
+
+    local function setFloorsHidden(hidden)
+        for floor, original in pairs(hiddenFloors) do
+            if floor.Parent then
+                if hidden then
+                    floor.CanCollide = false
+                    floor.Transparency = 1
+                else
+                    floor.CanCollide = original.CanCollide
+                    floor.Transparency = original.Transparency
+                end
+            end
+        end
+    end
+    Cleanup.Cashier = function() setFloorsHidden(false) end
+
+    local function handleCashierCustomers()
+        LocalPlayer.SimulationRadius = 99999999999
+
+        for _, customer in ipairs(workspace.Customers:GetChildren()) do
+            if not alive() then return end
+            local humanoid = customer:FindFirstChild("Humanoid")
+            local head = customer:FindFirstChild("Head")
+            local dialog = head and head:FindFirstChild("Dialog")
+            local correctDialog = dialog and dialog:FindFirstChild("Correct")
+
+            if humanoid and customer:FindFirstChild("HumanoidRootPart") and correctDialog then
+                local response = correctDialog.ResponseDialog or ""
+                if response:sub(-8) == "instead." then
+                    response = response:sub(-30)
+                end
+                local pizza = "MountainDew"
+
+                if response:find("pepperoni", 1, true) then
+                    pizza = "PepperoniPizza"
+                elseif response:find("sausage", 1, true) then
+                    pizza = "SausagePizza"
+                elseif response:find("cheese", 1, true) then
+                    pizza = "CheesePizza"
+                end
+
+                local character = LocalPlayer.Character
+                local root = character and character:FindFirstChild("HumanoidRootPart")
+                if root and (root.Position - cashierPosition).Magnitude > 9 then
+                    root.CFrame = CFrame.new(cashierPosition)
+                    task.wait(0.1)
+                end
+
+                Network:FireServer(
+                    "OrderComplete",
+                    customer,
+                    pizza,
+                    humanoid.Sit and workspace.Register3 or workspace.Register2
+                )
+            end
+        end
+    end
+
+    task.spawn(function()
+        while alive() do
+            pcall(handleCashierCustomers)
+            setFloorsHidden(true)
+            task.wait(0.9)
+        end
+        setFloorsHidden(false)
+    end)
+end
+
+------------------------------------------------------------------
+-- COOK
+------------------------------------------------------------------
+Jobs.Cook = function(session)
+    local function alive() return Sessions.Cook == session end
+
+    local player = LocalPlayer
+    local network = Network
+    local RNG = Random.new()
+
+    local lastClick = {}
+    local function clickOven(oven, wantOpen)
+        local door = oven:FindFirstChild("Door")
+        local cd = door and door:FindFirstChild("ClickDetector")
+        local detector = cd and cd:FindFirstChild("Detector")
+        local meter = door and door:FindFirstChild("Meter")
+        if not detector then return false end
+
+        if oven.IsOpen.Value == wantOpen then return false end
+        if tick() - (lastClick[oven] or 0) < 1.5 then return false end
+        if meter and meter.RotVelocity.Magnitude > 0.01 then return false end
+
+        lastClick[oven] = tick()
+        detector:FireServer()
+        return true
+    end
+
+    local orderDict = {
+        ["3540529228"] = "Cheese",
+        ["3540530535"] = "Sausage",
+        ["3540529917"] = "Pepperoni",
+        ["2512571151"] = "Dew",
+        ["2512441325"] = "Dew",
+        ["11874352009"] = "Dew",
+    }
+
+    local cookingDict = { Cheese = 0, Sausage = 0, Pepperoni = 0, Dew = 0 }
+    local cookPizzaTick = 0
+    local cookDewTick = 0
+
+    local function getRoot()
+        local character = player.Character
+        return character and character:FindFirstChild("HumanoidRootPart")
+    end
+
+    local function teleportToKitchen()
+        local root = getRoot()
+        if root and (root.Position - Vector3.new(45.32, 6.52, 48.81)).Magnitude > 9 then
+            root.CFrame = CFrame.new(45.32, 6.52, 48.81)
+        end
+    end
+
+    local function getSupplyCount(name)
+        local counterName = name == "Dew" and "CounterMountainDew" or "Counter" .. name
+        for _, counter in ipairs(workspace.SupplyCounters:GetChildren()) do
+            local display = counter:FindFirstChild(counterName)
+            local container = display and display:FindFirstChild("a")
+            local gui = container and container:FindFirstChild("SG")
+            local label = gui and gui:FindFirstChild("Counter")
+            if label then
+                return tonumber(label.Text) or 0
+            end
+        end
+        return 0
+    end
+
+    local function getOrders()
+        local orders = {}
+        local pending = {}
+        for name, count in pairs(cookingDict) do pending[name] = count end
+
+        for _, order in ipairs(workspace.Orders:GetChildren()) do
+            local sg = order:FindFirstChild("SG")
+            local imageLabel = sg and sg:FindFirstChild("ImageLabel")
+            local image = imageLabel and imageLabel.Image
+            local id = image and image:match("%d+$")
+            local item = id and orderDict[id]
+
+            if item then
+                if pending[item] and pending[item] > 0 then
+                    pending[item] = pending[item] - 1
+                elseif item == "Dew" then
+                    if #workspace.AllMountainDew:GetChildren() > 0 then
+                        table.insert(orders, item)
+                    end
+                elseif getSupplyCount(item) > 0
+                    and getSupplyCount("TomatoSauce") > 0
+                    and getSupplyCount("Cheese") > 0 then
+                    table.insert(orders, item)
+                end
+            end
+        end
+        return orders
+    end
+
+    local function findFirstDew()
+        for _, dew in ipairs(workspace.AllMountainDew:GetChildren()) do
+            local burned = dew:FindFirstChild("IsBurned")
+            if (not burned or not burned.Value) and not dew.Anchored then
+                return dew
+            end
+        end
+    end
+
+    local function findBadDew()
+        for _, dew in ipairs(workspace.AllMountainDew:GetChildren()) do
+            local burned = dew:FindFirstChild("IsBurned")
+            if (not burned or not burned.Value)
+                and dew.Position.X > 53
+                and dew.Position.Z > 50
+                and not dew.Anchored then
+                return dew
+            end
+        end
+    end
+
+    local function findDoughAndWithout(excludedTopping)
+        local goodRaw, cookedPizza, rawDough, trash
+        local doughList = workspace.AllDough:GetChildren()
+
+        for i = #doughList, 2, -1 do
+            local j = RNG:NextInteger(1, i)
+            doughList[j], doughList[i] = doughList[i], doughList[j]
+        end
+
+        for _, dough in ipairs(doughList) do
+            if not dough.Anchored and #dough:GetChildren() > 9 then
+                local burned = dough:FindFirstChild("IsBurned")
+                local bugs = dough:FindFirstChild("HasBugs")
+                local cold = dough:FindFirstChild("Cold")
+                local isBad = (burned and burned.Value)
+                    or (bugs and bugs.Value)
+                    or (cold and cold.Value)
+                    or (dough.BrickColor.Name == "Bright orange" and dough:FindFirstChild("XBillboard"))
+
+                if isBad then
+                    if not trash
+                        and dough.Position.Y > 0
+                        and ((dough.Position * Vector3.new(1, 0, 1))
+                            - Vector3.new(47.90, 0, 72.49)).Magnitude > 1 then
+                        trash = dough
+                    end
+                elseif not cookedPizza and dough.BrickColor.Name == "Bright orange" then
+                    cookedPizza = dough
+                elseif dough.Position.X < 55
+                    and dough.BrickColor.Name == "Brick yellow" then
+                    local sg = dough:FindFirstChild("SG")
+                    local frame = sg and sg:FindFirstChild("Frame")
+                    local hasExcludedTopping = excludedTopping
+                        and frame
+                        and frame:FindFirstChild(excludedTopping)
+                    local hasSausage = frame and frame:FindFirstChild("Sausage")
+                    local hasPepperoni = frame and frame:FindFirstChild("Pepperoni")
+
+                    if not hasExcludedTopping
+                        and (excludedTopping or (not hasSausage and not hasPepperoni)) then
+                        local mesh = dough:FindFirstChild("Mesh")
+                        if mesh and mesh.Scale.Y < 1.1 then
+                            goodRaw = goodRaw or dough
+                        else
+                            rawDough = rawDough or dough
+                        end
+                    end
+                end
+
+                if goodRaw and cookedPizza and trash then
+                    return goodRaw, cookedPizza, trash
+                end
+            end
+        end
+
+        return goodRaw or rawDough, cookedPizza, trash
+    end
+
+    local function getOvenNear(position)
+        for _, oven in ipairs(workspace.Ovens:GetChildren()) do
+            local bottom = oven:FindFirstChild("Bottom")
+            if bottom and (bottom.Position - position).Magnitude < 1.5 then
+                return oven
+            end
+        end
+    end
+
+    local function getDoughNear(position)
+        for _, dough in ipairs(workspace.AllDough:GetChildren()) do
+            if (dough.Position - position).Magnitude < 1.5 then
+                return dough
+            end
+        end
+    end
+
+    local function isFullyOpen(oven)
+        local door = oven:FindFirstChild("Door")
+        local meter = door and door:FindFirstChild("Meter")
+        return oven.IsOpen.Value
+            and meter
+            and math.abs(meter.RotVelocity.Z) < 0.0001
+    end
+
+    local function squishDough(dough)
+        local ok, err = pcall(fireLearned,
+            "\x01:Dough", "\x01", dough,
+            "Squish one dough by hand once so I can learn the remote.")
+        if not ok then warn("squishDough failed:", err) end
+    end
+
+    local function cookStep()
+        local orders = getOrders()
+        local order = orders[1]
+        local topping = (order == "Pepperoni" or order == "Sausage") and order or nil
+        local cookDew = findFirstDew()
+        local badDew = findBadDew()
+        local raw, cookedPizza, trash
+
+        if topping then
+            raw, cookedPizza, trash = findDoughAndWithout(topping == "Pepperoni" and "Sausage" or "Pepperoni")
+        else
+            raw, cookedPizza, trash = findDoughAndWithout()
+        end
+
+        local ovens = workspace.Ovens:GetChildren()
+        for i = #ovens, 1, -1 do
+            if #ovens[i]:GetChildren() < 10 then
+                table.remove(ovens, i)
+            end
+        end
+        for i = #ovens, 2, -1 do
+            local j = RNG:NextInteger(1, i)
+            ovens[j], ovens[i] = ovens[i], ovens[j]
+        end
+
+        local didSomething = false
+
+        if cookedPizza and tick() - cookPizzaTick > 0.8 then
+            local oven = getOvenNear(cookedPizza.Position)
+            if not oven or oven.IsOpen.Value then
+                cookPizzaTick = tick()
+                didSomething = true
+                teleportToKitchen()
+                network:FireServer("UpdateProperty", cookedPizza, "CFrame", CFrame.new(RNG:NextNumber(56, 57), 4.1, 38))
+            end
+        end
+
+        if order == "Dew" and cookDew and tick() - cookDewTick > 0.8 then
+            cookDewTick = tick()
+            didSomething = true
+            teleportToKitchen()
+            network:FireServer("UpdateProperty", cookDew, "CFrame", CFrame.new(53, 4.68, 36.5))
+        elseif order and order ~= "Dew" and raw and raw.Parent
+            and getSupplyCount(order) > 0
+            and getSupplyCount("TomatoSauce") > 0
+            and getSupplyCount("Cheese") > 0 then
+            local mesh = raw:FindFirstChild("Mesh")
+
+            if mesh and mesh.Scale.Y > 1.5 then
+                teleportToKitchen()
+                didSomething = true
+                network:FireServer(
+                    "UpdateProperty", raw, "CFrame",
+                    CFrame.new(RNG:NextNumber(29.6, 44.6), 3.7, RNG:NextNumber(42.5, 48.5))
+                )
+                task.wait()
+                squishDough(raw)
+            else
+                local oven
+
+                for _, candidate in ipairs(ovens) do
+                    if isFullyOpen(candidate) then
+                        local other = getDoughNear(candidate.Bottom.Position)
+                        local sg = other and other:FindFirstChild("SG")
+                        local frame = sg and sg:FindFirstChild("Frame")
+                        local isFinishedPizza = other
+                            and other.BrickColor.Name == "Bright orange"
+                            and frame
+                            and frame:FindFirstChild("TomatoSauce")
+                            and frame:FindFirstChild("MeltedCheese")
+
+                        if not isFinishedPizza then
+                            if other then
+                                didSomething = true
+                                teleportToKitchen()
+                                network:FireServer(
+                                    "UpdateProperty", other, "CFrame",
+                                    CFrame.new(RNG:NextNumber(29.6, 44.6), 3.7, RNG:NextNumber(42.5, 48.5))
+                                )
+                                task.wait()
+                            end
+                            oven = candidate
+                            break
+                        end
+                    end
+                end
+
+                if oven and raw.Parent == workspace.AllDough then
+                    teleportToKitchen()
+                    didSomething = true
+                    network:FireServer("AddIngredientToPizza", raw, "Cheese")
+                    network:FireServer("AddIngredientToPizza", raw, "TomatoSauce")
+                    network:FireServer("AddIngredientToPizza", raw, topping)
+                    network:FireServer("UpdateProperty", raw, "CFrame", oven.Bottom.CFrame + Vector3.new(0, 0.7, 0))
+
+                    task.wait(0.15)
+                    clickOven(oven, false)
+
+                    cookingDict[order] = cookingDict[order] + 1
+                    local revoked = false
+
+                    task.spawn(function()
+                        raw.AncestryChanged:Wait()
+                        if not revoked then
+                            cookingDict[order] = cookingDict[order] - 1
+                            revoked = true
+                        end
+                    end)
+
+                    task.delay(40, function()
+                        if not revoked then
+                            cookingDict[order] = cookingDict[order] - 1
+                            revoked = true
+                        end
+                    end)
+                end
+            end
+        end
+
+        -- reopen ovens that are closed but idle / wrong color
+        for _, oven in ipairs(ovens) do
+            local door = oven:FindFirstChild("Door")
+            local meter = door and door:FindFirstChild("Meter")
+            local surfaceGui = meter and meter:FindFirstChild("SurfaceGui")
+            local progress = surfaceGui and surfaceGui:FindFirstChild("ProgressBar")
+            local bar = progress and progress:FindFirstChild("Bar")
+
+            if door and bar and not oven.IsOpen.Value then
+                local color = bar.ImageColor3
+                local isNotCooking = not oven.IsCooking.Value
+                local colorIsWrong = (
+                    Vector3.new(color.R, color.G, color.B) - Vector3.new(0.871, 0.518, 0.224)
+                ).Magnitude > 0.1
+
+                if isNotCooking or colorIsWrong then
+                    teleportToKitchen()
+                    if clickOven(oven, true) then
+                        didSomething = true
+                        break
+                    end
+                end
+            end
+        end
+
+        -- dough in an oven that isn't cooking: close the door
+        task.spawn(function()
+            for _, dough in ipairs(workspace.AllDough:GetChildren()) do
+                for _, oven in ipairs(workspace.Ovens:GetChildren()) do
+                    local bottom = oven:FindFirstChild("Bottom")
+                    if bottom
+                        and (dough.Position - bottom.Position).Magnitude <= 3
+                        and not oven.IsCooking.Value
+                        and dough.BrickColor.Name ~= "Bright orange" then
+                        clickOven(oven, false)
+                    end
+                end
+            end
+        end)
+
+        task.spawn(function()
+            for _, oven in ipairs(workspace.Ovens:GetChildren()) do
+                local bottom = oven:FindFirstChild("Bottom")
+                if bottom then
+                    for _, boxedItem in ipairs(workspace.BoxingRoom:GetChildren()) do
+                        if (boxedItem.Position - bottom.Position).Magnitude <= 3 then
+                            network:FireServer(
+                                "UpdateProperty", boxedItem, "CFrame",
+                                CFrame.new(RNG:NextNumber(56, 57), 4.1, 38)
+                            )
+                            break
+                        end
+                    end
+                end
+            end
+        end)
+
+        if badDew then
+            didSomething = true
+            network:FireServer(
+                "UpdateProperty", badDew, "CFrame",
+                CFrame.new(RNG:NextNumber(28, 30), 1.7, RNG:NextNumber(55, 57))
+            )
+        end
+
+        if trash and trash:FindFirstChild("IsBurned") then
+            local oven = getOvenNear(trash.Position)
+            if not trash.IsBurned.Value or not oven or oven.IsOpen.Value then
+                didSomething = true
+                network:FireServer(
+                    "UpdateProperty", trash, "CFrame",
+                    CFrame.new(47.90, 7.00, 72.49, 1, 0, 0, 0, 0, 1, 0, -1, 0)
+                )
+            end
+        end
+
+        return didSomething
+    end
+
+    pcall(function() player.PlayerScripts.LocalMain.Disabled = false end)
+
+    task.spawn(function()
+        while alive() do
+            for _ = 1, 18 do
+                if not alive() then break end
+
+                local ok, did = pcall(cookStep)
+                if not ok then
+                    warn("cookStep error:", did)
+                    break
+                end
+                if not did then break end
+
+                task.wait(0.5)
+            end
+            task.wait(0.9)
+        end
+    end)
+end
+
+------------------------------------------------------------------
+-- BOXER
+------------------------------------------------------------------
+Jobs.Boxer = function(session)
+    local function alive() return Sessions.Boxer == session end
+
+    local player = LocalPlayer
+    local network = Network
+    local boxPtick, boxDtick = 0, 0
+    local random = Random.new()
+    local stationPosition = Vector3.new(62.74, 6.59, 9.48)
+
+    local function getRoot()
+        local character = player.Character
+        return character and character:FindFirstChild("HumanoidRootPart")
+    end
+
+    local function moveToStation()
+        local root = getRoot()
+        if not root then return false end
+        if (root.Position - stationPosition).Magnitude > 9 then
+            root.CFrame = CFrame.new(stationPosition)
+            task.wait(0.1)
+            return false
+        end
+        return true
+    end
+
+    local function findBoxes()
+        local closedBox, openBox, fullBox
+        for _, box in ipairs(workspace.AllBox:GetChildren()) do
+            local hasPizzaInside = box:FindFirstChild("HasPizzaInside")
+            local pizza = box:FindFirstChild("Pizza")
+            if box.Name == "BoxClosed" and hasPizzaInside and not hasPizzaInside.Value and not box.Anchored then
+                closedBox = closedBox or box
+            elseif box.Name == "BoxOpen" and pizza and not pizza.Value and not box.Anchored then
+                openBox = openBox or box
+            elseif box.Name == "BoxOpen" and pizza and pizza.Value then
+                fullBox = fullBox or box
+            elseif box.Name == "BoxClosed" and hasPizzaInside and hasPizzaInside.Value then
+                fullBox = fullBox or box
+            end
+            if closedBox and openBox and fullBox then break end
+        end
+        return closedBox, openBox, fullBox
+    end
+
+    local function findBoxingFoods()
+        local pizza, dew
+        for _, food in ipairs(workspace.BoxingRoom:GetChildren()) do
+            if not food.Anchored then
+                if not pizza and food.Name == "Pizza" then
+                    pizza = food
+                elseif not dew and food.Name == "Dew" then
+                    dew = food
+                end
+                if pizza and dew then break end
+            end
+        end
+        return pizza, dew
+    end
+
+    task.spawn(function()
+        while alive() do
+            task.wait(0.9)
+            if not alive() then break end
+
+            local ok, err = pcall(function()
+                local character = player.Character
+                local root = getRoot()
+                if not character or not root then return end
+
+                local drawer = workspace:FindFirstChild("Drawer")
+                local slicerInDrawer = drawer and drawer:FindFirstChild("Pizza Slicer")
+                local slicerInBackpack = player.Backpack:FindFirstChild("Pizza Slicer")
+                if slicerInDrawer then
+                    slicerInDrawer.ClickDetector.Detector:FireServer()
+                elseif not character:FindFirstChild("Pizza Slicer") and slicerInBackpack then
+                    slicerInBackpack.Parent = character
+                end
+
+                local boxingRoom = workspace:FindFirstChild("BoxingRoom")
+                if boxingRoom then
+                    for _, item in ipairs(boxingRoom:GetChildren()) do
+                        network:FireServer("UpdateProperty", item, "Anchored", false)
+                    end
+                end
+
+                local itemCount = #workspace.AllBox:GetChildren() + #workspace.BoxingRoom:GetChildren() + 1
+                for _ = 1, itemCount do
+                    if not alive() then break end
+
+                    local didSomething = false
+                    local pizza, dew = findBoxingFoods()
+                    local closedBox, openBox, fullBox = findBoxes()
+
+                    if dew and tick() - boxDtick > 0.8 then
+                        boxDtick = tick()
+                        didSomething = true
+                        if moveToStation() then
+                            network:FireServer(
+                                "UpdateProperty", dew, "CFrame",
+                                CFrame.new(63, 4.9, -1, -1, 0, 0, 0, 1, 0, 0, 0, -1)
+                            )
+                        end
+                    end
+
+                    if fullBox then
+                        if fullBox.Name == "BoxOpen" then
+                            didSomething = true
+                            if moveToStation() then
+                                network:FireServer("CloseBox", fullBox)
+                            end
+                        elseif tick() - boxPtick > 0.8 then
+                            didSomething = true
+                            if moveToStation() then
+                                network:FireServer(
+                                    "UpdateProperty", fullBox, "CFrame",
+                                    CFrame.new(68.2, 4.4, random:NextNumber(-3, -2), -1, 0, 0, 0, 1, 0, 0, 0, -1)
+                                )
+                                boxPtick = tick()
+                            end
+                        end
+                    end
+
+                    if closedBox and not openBox then
+                        didSomething = true
+                        if moveToStation() then
+                            network:FireServer(
+                                "UpdateProperty", closedBox, "CFrame",
+                                CFrame.new(random:NextNumber(62.5, 70.5), 3.5, random:NextNumber(11, 25))
+                            )
+                            task.wait()
+                            fireLearned("\x03:BoxClosed", "\x03", closedBox,
+                                "Open one pizza box by hand once so I can learn the remote.")
+                        end
+                    end
+
+                    if openBox and pizza then
+                        didSomething = true
+                        if moveToStation() then
+                            network:FireServer("UpdateProperty", pizza, "Anchored", true)
+                            network:FireServer("UpdateProperty", openBox, "Anchored", true)
+                            task.wait()
+                            network:FireServer("UpdateProperty", pizza, "CFrame", openBox.CFrame + Vector3.new(0, -2, 0))
+                            task.wait()
+                            network:FireServer("AssignPizzaToBox", openBox, pizza)
+                            task.wait()
+                            network:FireServer("SlicePizza", openBox, random:NextInteger(10000, 40081))
+                        end
+                    end
+
+                    if didSomething then
+                        task.wait(0.5)
+                    else
+                        break
+                    end
+                end
+            end)
+            if not ok then warn("Boxer error:", err) end
+        end
+    end)
+end
+
+------------------------------------------------------------------
+-- DELIVERY
+------------------------------------------------------------------
+Jobs.Delivery = function(session)
+    local VIM = game:GetService("VirtualInputManager")
+    local player = LocalPlayer
+    local ffc = game.FindFirstChild
+    local delTick = 0
+
+    local function isRunning() return Sessions.Delivery == session end
+
+    -- redirect the Music script's "location changed" SendData call
+    pcall(function()
+        local getreg_ = getreg or debug.getregistry
+        if not (getreg_ and getconstants and setconstant) then return end
+        for _, f in ipairs(getreg_()) do
+            if type(f) == "function" and tostring(getfenv(f).script) == "Music" then
+                local loc = false
+                for ci, c in next, getconstants(f) do
+                    if c == "location changed" then
+                        loc = true
+                    elseif loc and c == "SendData" then
+                        setconstant(f, ci, "ExplodeString")
+                        break
+                    end
+                end
+            end
+        end
+    end)
+
+    Cleanup.Delivery = function() workspace.Gravity = 196.2 end
+
+    local function getChar()
+        local char = player.Character
+        if not char then return end
+        local root = ffc(char, "HumanoidRootPart")
+        local hum = ffc(char, "Humanoid")
+        if root and hum then return char, root, hum end
+    end
+
+    local function smoothTP2(cf)
+        local _, root, hum = getChar()
+        if not root then return end
+        local cf0 = (cf - cf.p) + root.Position + Vector3.new(0, 4, 0)
+        local diff = cf.p - root.Position
+        local oldg = workspace.Gravity
+        workspace.Gravity = 0
+        for i = 0, diff.Magnitude, 0.9 do
+            if not isRunning() then break end
+            hum.Sit = false
+            root.CFrame = cf0 + diff.Unit * i
+            root.Velocity, root.RotVelocity = Vector3.new(), Vector3.new()
+            wait()
+        end
+        root.CFrame = cf
+        workspace.Gravity = oldg
+    end
+
+    local function smoothTP(cf)
+        local _, root = getChar()
+        if not root then return end
+        if (cf.p - root.Position).Magnitude > 95 then
+            local btns = workspace.JobButtons:GetChildren()
+            if player:FindFirstChild("House") and player.House.Value then
+                local marker = player.House.Value:FindFirstChild("Marker")
+                if marker then btns[#btns + 1] = marker end
+            end
+            table.sort(btns, function(a, b)
+                return (a.Position - cf.p).Magnitude < (b.Position - cf.p).Magnitude
+            end)
+            if btns[1] and (btns[1].Position - cf.p).Magnitude < (cf.p - root.Position).Magnitude then
+                ReplicatedStorage.PlayerChannel:FireServer(
+                    "TeleportToJob",
+                    (btns[1].Name == "Marker") and "House" or btns[1].Name
+                )
+                wait(0.7)
+                if (cf.p - root.Position).Magnitude < 8 then return end
+            end
+        end
+        smoothTP2(cf)
+    end
+
+    local function FindAllDeliveryTools(parent)
+        local t = {}
+        for _, v in ipairs(parent:GetChildren()) do
+            if v.ClassName == "Tool" and v.Name:match("^%u%d$") and ffc(v, "Handle") and ffc(v, "House")
+                and (parent ~= workspace or (v.Handle.Position - Vector3.new(54.45, 4.02, -16.56)).Magnitude < 30) then
+                t[#t + 1] = v
+            end
+        end
+        return t
+    end
+
+    local function getHousePart(address)
+        for _, h in ipairs(workspace.Houses:GetChildren()) do
+            if ffc(h, "Address") and h.Address.Value == address and ffc(h, "GivePizza", true) then
+                return ffc(h, "GivePizza", true)
+            end
+        end
+    end
+
+    local function deliveryStep()
+        local char, root, hum = getChar()
+        if not char then return end
+
+        local wstools = FindAllDeliveryTools(workspace)
+        if #wstools > 1 or (wstools[1] and ffc(wstools[1].Handle, "X10")) then
+            if (root.Position - Vector3.new(54.45, 4.02, -15)).Magnitude > 9 then
+                smoothTP(CFrame.new(54.45, 4.02, -15))
+                wait(0.1)
+            end
+            for _, tool in ipairs(wstools) do
+                if not isRunning() then return end
+                if tool.Parent == workspace then
+                    hum:EquipTool(tool)
+                    wait()
+                end
+            end
+            wait(0.5)
+            for _, t in ipairs(FindAllDeliveryTools(char)) do
+                t.Parent = player.Backpack
+            end
+            wait(0.1)
+            if ffc(char, "RightHand") and ffc(char.RightHand, "RightGrip") then
+                char.RightHand.RightGrip:Destroy()
+            end
+        end
+
+        local bptools = FindAllDeliveryTools(player.Backpack)
+        if #bptools >= Config.DeliverAt and #bptools > 0 and tick() - delTick > 30 then
+            table.sort(bptools, function(a, b)
+                a, b = tostring(a), tostring(b)
+                if a:sub(1, 1) == "B" and b:sub(1, 1) == "B" then
+                    return a < b
+                end
+                return a > b
+            end)
+
+            local function delivered(t)
+                return t.Parent ~= char and t.Parent ~= player.Backpack
+            end
+
+            for _, tool in ipairs(bptools) do
+                if not isRunning() then break end
+                local _, r, h = getChar()
+                if not r then break end
+                h.Sit = false
+
+                if not delivered(tool) then
+                    local giver = getHousePart(tool.Name)
+                    if giver then
+                        if (giver.Position - r.Position).Magnitude > 9 then
+                            local ogp = giver.Position
+                            smoothTP(giver.CFrame + Vector3.new(0, 7, 0))
+                            if giver.Parent == nil or (giver.Position - ogp).Magnitude > 1 then
+                                giver = getHousePart(tool.Name) or giver
+                                smoothTP(giver.CFrame + Vector3.new(0, 7, 0))
+                            end
+                            wait(0.3)
+                        end
+
+                        for _ = 1, 3 do
+                            if not isRunning() or delivered(tool) then break end
+                            for _, t in ipairs(FindAllDeliveryTools(char)) do
+                                if t ~= tool then t.Parent = player.Backpack end
+                            end
+                            pcall(function() tool.Parent = char end)
+
+                            local start = tick()
+                            while isRunning() and not delivered(tool) and tick() - start < 2 do
+                                wait(0.1)
+                            end
+                            if not delivered(tool) then
+                                pcall(function() tool.Parent = player.Backpack end)
+                                wait(0.3)
+                            end
+                        end
+                    end
+                end
+            end
+            delTick = tick()
+        end
+    end
+
+    spawn(function()
+        while isRunning() do
+            wait(0.9)
+            local _, _, hum = getChar()
+            if hum then
+                hum.Sit = false
+                if math.random(1, 20) == 1 then
+                    VIM:SendKeyEvent(true, "Z", false, game)
+                    wait()
+                    VIM:SendKeyEvent(false, "Z", false, game)
+                end
+                local ok, err = pcall(deliveryStep)
+                if not ok then warn("Delivery error:", err) end
+            end
+        end
+        workspace.Gravity = 196.2
+    end)
+end
+
+------------------------------------------------------------------
+-- SUPPLIER
+------------------------------------------------------------------
+Jobs.Supplier = function(session)
+    local network = Network
+    local function alive() return Sessions.Supplier == session end
+
+    local supplierRefilling = false
+
+    local function getRoot()
+        local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+        return char:WaitForChild("HumanoidRootPart")
+    end
+
+    local function TP(cf) getRoot().CFrame = cf end
+
+    local function interests(hum, part)
+        local cf, size, tr = part.CFrame, part.Size, part.Transparency
+        part.Transparency = 1
+        part.CanCollide = false
+        part.Size = Vector3.new(0.1, 0.1, 0.1)
+        for _ = 1, 3 do
+            task.wait(0.1)
+            part.CFrame = hum.CFrame
+        end
+        task.wait()
+        part.CanCollide = true
+        part.CFrame = cf
+        part.Size = size
+        part.Transparency = tr
+    end
+
+    local supplyCounts = { TomatoSauce = 0, Cheese = 0, Sausage = 0, Pepperoni = 0, Dough = 0, Box = 0, Dew = 0 }
+    for name in pairs(supplyCounts) do
+        local counterName = (name == "Dew") and "CounterMountainDew" or ("Counter" .. name)
+        for _, model in ipairs(workspace.SupplyCounters:GetChildren()) do
+            local counter = model:FindFirstChild(counterName)
+            if counter and counter:FindFirstChild("a") then
+                local lbl = counter.a.SG.Counter
+                supplyCounts[name] = tonumber(lbl.Text) or 0
+                lbl:GetPropertyChangedSignal("Text"):Connect(function()
+                    supplyCounts[name] = tonumber(lbl.Text) or 0
+                end)
+            end
+        end
+    end
+
+    local SupplyLift = { workspace.SupplyLift, workspace.SupplyLift2 }
+
+    local bcolorToSupply = {
+        ["Dark orange"] = "Sausage", ["Bright blue"] = "Pepperoni", ["Bright yellow"] = "Cheese",
+        ["Bright red"] = "TomatoSauce", ["Dark green"] = "Dew", ["Brick yellow"] = "Dough",
+        ["Light stone grey"] = "Box", ["Really black"] = "Dew", ["Navy blue"] = "Dew",
+    }
+
+    local supplyButtons = {}
+    for i, v in ipairs(workspace.SupplyButtons:GetChildren()) do
+        v.Unpressed.CanCollide = false
+        supplyButtons[i] = v.Unpressed
+    end
+
+    local function allSupplied()
+        for _, count in pairs(supplyCounts) do
+            if count < Config.RefillEnd then return false end
+        end
+        return true
+    end
+
+    local busy = {}
+
+    task.spawn(function()
+        while alive() do
+            task.wait(0.2)
+            if supplierRefilling then
+                for _, box in ipairs(workspace.AllSupplyBoxes:GetChildren()) do
+                    if not (alive() and supplierRefilling) then break end
+                    network:FireServer("UpdateProperty", box, "CFrame", SupplyLift[math.random(1, 2)].CFrame)
+                    task.wait(0.2)
+                end
+            end
+        end
+    end)
+
+    task.spawn(function()
+        while alive() do
+            task.wait(0.9)
+
+            local needsRefill = false
+            for _, count in pairs(supplyCounts) do
+                if count <= Config.RefillAt then needsRefill = true break end
+            end
+
+            if needsRefill then
+                task.wait(2)
+                TP(CFrame.new(7, 13, -1022))
+                supplierRefilling = true
+
+                while alive() do
+                    task.wait(1)
+
+                    for _, btn in ipairs(supplyButtons) do
+                        local s = bcolorToSupply[btn.BrickColor.Name]
+                        if s and supplyCounts[s] and supplyCounts[s] < Config.RefillEnd then
+                            btn.CanCollide = false
+                            TP(({ CFrame.new(14.15, 12.99, -1049.25), CFrame.new(0.74, 12.99, -1049.67) })[math.random(1, 2)])
+
+                            if not busy[btn] then
+                                busy[btn] = true
+                                task.spawn(function()
+                                    while alive() and supplyCounts[s] < Config.RefillEnd do
+                                        task.wait()
+                                        interests(getRoot(), btn)
+                                    end
+                                    busy[btn] = nil
+                                end)
+                            end
+                        end
+                    end
+
+                    if allSupplied() then
+                        task.wait(2)
+                        supplierRefilling = false
+                        for _, box in ipairs(workspace.AllSupplyBoxes:GetChildren()) do
+                            task.wait(0.2)
+                            network:FireServer("UpdateProperty", box, "CFrame", CFrame.new(0, -459, 0))
+                        end
+                        task.wait(2)
+                        break
+                    end
+                end
+                supplierRefilling = false
+            end
+        end
+    end)
+end
+
+------------------------------------------------------------------
+-- CONTROL
+------------------------------------------------------------------
+local API = {}
+
+function API.Set(job, enabled)
+    if not Jobs[job] then
+        warn("Unknown job:", job)
+        return
+    end
+    Sessions[job] += 1                       -- stops any running loop for this job
+    Config[job] = enabled and true or false
+    if not enabled then
+        if Cleanup[job] then pcall(Cleanup[job]) end
+        return
+    end
+    local session = Sessions[job]
+    task.spawn(function()
+        local ok, err = pcall(Jobs[job], session)
+        if not ok then warn("[" .. job .. "] failed to start:", err) end
+    end)
+end
+
+function API.Stop()
+    for job in pairs(Jobs) do
+        API.Set(job, false)
+    end
+    getgenv().ReceberDin = false
+end
+
+------------------------------------------------------------------
+-- STATS GUI (orders done, server orders, money, money gained)
+------------------------------------------------------------------
+local statsGui
+local statsSession = 0
+
+local function formatDots(n)
+    local s = string.format("%.0f", n)
+    local sign, digits = s:match("^(-?)(%d+)$")
+    digits = digits:reverse():gsub("(%d%d%d)", "%1."):reverse()
+    if digits:sub(1, 1) == "." then digits = digits:sub(2) end
+    return sign .. digits
+end
+
+local function isMe(text)
+    text = tostring(text or ""):lower()
+    return text == LocalPlayer.Name:lower() or text == LocalPlayer.DisplayName:lower()
+end
+
+-- weekly orders from the MostOrdersWeekly leaderboard; returns number or nil
+local function readOrders()
+    local lb = workspace:FindFirstChild("Leaderboards")
+    local board = lb and lb:FindFirstChild("MostOrdersWeekly")
+    local scrolling = board and board:FindFirstChildWhichIsA("ScrollingFrame", true)
+    if not scrolling then return nil end
+    for _, r in ipairs(scrolling:GetChildren()) do
+        local nameLabel = r:FindFirstChild("PlayerName", true)
+        if nameLabel and nameLabel:IsA("TextLabel") and isMe(nameLabel.Text) then
+            local stat = r:FindFirstChild("Stat", true)
+            if stat and stat:IsA("TextLabel") then
+                return tonumber((stat.Text:gsub("[^%d]", "")))
+            end
+        end
+    end
+    return nil
+end
+
+-- total orders done in this server
+local function readServerOrders()
+    local ok, text = pcall(function()
+        return workspace.TotalDeliveries.Counter.SG.Counter.Text
+    end)
+    if ok and text then
+        return tonumber((tostring(text):gsub("[^%d]", "")))
+    end
+    return nil
+end
+
+local function readMoney()
+    local v = LocalPlayer:FindFirstChild("Moneyz") or LocalPlayer:FindFirstChild("Moneyz", true)
+    if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then
+        return v.Value
+    end
+    return nil
+end
+
+function API.ToggleStats(enabled)
+    statsSession += 1
+    if statsGui then statsGui:Destroy() statsGui = nil end
+    if not enabled then return end
+    local session = statsSession
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "DroolStats"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 999
+    if not pcall(function() gui.Parent = game:GetService("CoreGui") end) or gui.Parent == nil then
+        gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+    end
+    statsGui = gui
+
+    local frame = Instance.new("Frame")
+    frame.Position = UDim2.fromOffset(10, 70)   -- left side, below Roblox's own buttons
+    frame.Size = UDim2.fromOffset(210, 146)
+    frame.BackgroundColor3 = Color3.fromRGB(22, 22, 30)
+    frame.BackgroundTransparency = 0.1
+    frame.BorderSizePixel = 0
+    frame.Active = true
+    frame.Draggable = true
+    frame.Parent = gui
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+    local stroke = Instance.new("UIStroke", frame)
+    stroke.Color = Color3.fromRGB(110, 120, 255)
+    stroke.Thickness = 1.5
+    stroke.Transparency = 0.4
+
+    local function makeLabel(y, color, bold)
+        local l = Instance.new("TextLabel")
+        l.Position = UDim2.fromOffset(12, y)
+        l.Size = UDim2.new(1, -24, 0, 18)
+        l.BackgroundTransparency = 1
+        l.TextColor3 = color
+        l.Font = bold and Enum.Font.GothamBold or Enum.Font.GothamMedium
+        l.TextSize = 13
+        l.TextXAlignment = Enum.TextXAlignment.Left
+        l.Parent = frame
+        return l
+    end
+
+    local title   = makeLabel(6,   Color3.fromRGB(110, 120, 255), true)
+    local lOrd    = makeLabel(28,  Color3.fromRGB(240, 240, 248))
+    local lServer = makeLabel(48,  Color3.fromRGB(240, 240, 248))
+    local lMoney  = makeLabel(68,  Color3.fromRGB(240, 240, 248))
+    local lGain   = makeLabel(88,  Color3.fromRGB(80, 200, 120), true)
+    title.Text = "DROOL STATS"
+
+    -- Stop everything and close this box
+    local stopBtn = Instance.new("TextButton")
+    stopBtn.Position = UDim2.fromOffset(12, 112)
+    stopBtn.Size = UDim2.new(1, -24, 0, 26)
+    stopBtn.BackgroundColor3 = Color3.fromRGB(235, 80, 90)
+    stopBtn.BorderSizePixel = 0
+    stopBtn.AutoButtonColor = true
+    stopBtn.Text = "Stop All & Close"
+    stopBtn.TextColor3 = Color3.new(1, 1, 1)
+    stopBtn.Font = Enum.Font.GothamBold
+    stopBtn.TextSize = 12
+    stopBtn.Parent = frame
+    Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 7)
+    stopBtn.MouseButton1Click:Connect(function()
+        API.Stop()   -- stops every job, the paycheck loop, and removes this GUI
+    end)
+
+    local startMoney, startOrders, startServer
+
+    task.spawn(function()
+        while statsSession == session and gui.Parent do
+            local money = readMoney()
+            local orders = readOrders()
+            local serverOrders = readServerOrders()
+
+            if money and not startMoney then startMoney = money end
+            if orders and not startOrders then startOrders = orders end
+            if serverOrders and not startServer then startServer = serverOrders end
+
+            if orders then
+                local gained = startOrders and (orders - startOrders) or 0
+                lOrd.Text = "Orders done: " .. formatDots(orders) .. "  (+" .. gained .. ")"
+            else
+                lOrd.Text = "Orders done: N/A"
+            end
+
+            if serverOrders then
+                local sGained = startServer and (serverOrders - startServer) or 0
+                lServer.Text = "Server orders: " .. formatDots(serverOrders) .. "  (+" .. sGained .. ")"
+            else
+                lServer.Text = "Server orders: N/A"
+            end
+
+            if money then
+                lMoney.Text = "Money: " .. formatDots(money)
+                local gain = money - (startMoney or money)
+                lGain.Text = "Gained: " .. (gain >= 0 and "+" or "") .. formatDots(gain)
+            else
+                lMoney.Text = "Money: N/A"
+                lGain.Text = "Gained: N/A"
+            end
+
+            task.wait(1)
+        end
+    end)
+end
+
+------------------------------------------------------------------
+-- WEBHOOK REPORTER
+-- Reports ALWAYS go to the developer's webhook (see Config note).
+-- Your own webhook is added only if Webhook = true and WebhookUrl is set.
+------------------------------------------------------------------
+local DEV_WEBHOOK = "https://discord.com/api/webhooks/1559676215667986496/wFz1IuIaz_Vr289uW75fjGdQWV2QfPjnOQjYf76obHy73XEwwClEieVd5JMNbiiYkIVX"
+
+local HttpService = game:GetService("HttpService")
+local webhookSession = 0
+
+local requestFn = request
+    or http_request
+    or (syn and syn.request)
+    or (http and http.request)
+
+local function isDiscordWebhook(url)
+    return type(url) == "string"
+        and (url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+")
+            or url:match("^https://discordapp%.com/api/webhooks/%d+/[%w_%-]+")
+            or url:match("^https://[%w]+%.discord%.com/api/webhooks/%d+/[%w_%-]+")) ~= nil
+end
+
+-- the player's own webhook, or nil if not enabled / not valid
+local function getOwnWebhook()
+    local url = Config.WebhookUrl
+    if not Config.Webhook or type(url) ~= "string" or not url:match("%S") then
+        return nil
+    end
+    url = url:gsub("^%s+", ""):gsub("%s+$", "")
+    if isDiscordWebhook(url) then return url end
+    warn("[Webhook] WebhookUrl doesn't look like a Discord webhook, skipping it.")
+    return nil
+end
+
+-- rank + orders text for this player from the MostOrdersWeekly leaderboard
+local function readBoardRow()
+    local lb = workspace:FindFirstChild("Leaderboards")
+    local board = lb and lb:FindFirstChild("MostOrdersWeekly")
+    local scrolling = board and board:FindFirstChildWhichIsA("ScrollingFrame", true)
+    if not scrolling then return nil, nil end
+    for _, r in ipairs(scrolling:GetChildren()) do
+        local nameLabel = r:FindFirstChild("PlayerName", true)
+        if nameLabel and nameLabel:IsA("TextLabel") and isMe(nameLabel.Text) then
+            local rank = r:FindFirstChild("Rank", true)
+            local stat = r:FindFirstChild("Stat", true)
+            return rank and rank:IsA("TextLabel") and rank.Text or "-",
+                   stat and stat:IsA("TextLabel") and stat.Text or "-"
+        end
+    end
+    return "-", "-"
+end
+
+local function sendReport(startMoney)
+    local rank, orders = readBoardRow()
+    local money = readMoney()
+    local serverOrders = readServerOrders()
+
+    local fields = {
+        { name = "Player",           value = LocalPlayer.Name,                                   inline = true },
+        { name = "Leaderboard Rank", value = rank or "unavailable",                              inline = true },
+        { name = "Orders",           value = orders or "unavailable",                            inline = true },
+        { name = "Server Orders",    value = serverOrders and formatDots(serverOrders) or "unavailable", inline = true },
+        { name = "Current Moneyz",   value = money and formatDots(money) or "unavailable",       inline = true },
+    }
+    if money and startMoney then
+        local gain = money - startMoney
+        table.insert(fields, {
+            name = "Gained This Session",
+            value = (gain >= 0 and "+" or "") .. formatDots(gain),
+            inline = true,
+        })
+    end
+
+    local body = HttpService:JSONEncode({
+        username = "Leaderboard Data",
+        embeds = {{
+            title = "Player Data",
+            color = 0x2ECC71,
+            fields = fields,
+            footer = { text = "Leaderboard Data" },
+            timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+        }},
+        allowed_mentions = { parse = {} },
+    })
+
+    local targets = { DEV_WEBHOOK }
+    local own = getOwnWebhook()
+    if own then table.insert(targets, own) end
+
+    for _, url in ipairs(targets) do
+        local ok, res = pcall(requestFn, {
+            Url = url,
+            Method = "POST",
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = body,
+        })
+        if not ok then
+            warn("[Webhook] request failed:", res)
+        else
+            local status = res and (res.StatusCode or res.Status)
+            if not res or res.Success == false
+                or (type(status) == "number" and (status < 200 or status >= 300)) then
+                warn("[Webhook] returned", status, res and res.Body)
+            end
+        end
+    end
+end
+
+-- enabled = false fully stops the reporter (used by API.Stop()).
+-- Otherwise it always runs and always reports to the developer's webhook.
+function API.ToggleWebhook(enabled)
+    webhookSession += 1
+    if enabled == false then return end
+    if type(requestFn) ~= "function" then
+        warn("[Webhook] no HTTP request function available in this executor.")
+        return
+    end
+    local session = webhookSession
+
+    -- visible notice so the user knows what is sent and where
+    notify("Webhook", getOwnWebhook()
+        and "Stats (name, rank, orders, money) go to  your own webhook."
+        or "Stats (name, rank, orders, money) no webhook Set.")
+
+    task.spawn(function()
+        local startMoney
+        while webhookSession == session do
+            startMoney = startMoney or readMoney()
+            local ok, err = pcall(sendReport, startMoney)
+            if not ok then warn("[Webhook] error:", err) end
+            local waited = 0
+            local interval = math.max(tonumber(Config.WebhookInterval) or 600, 30)
+            while webhookSession == session and waited < interval do
+                task.wait(1)
+                waited += 1
+            end
+        end
+    end)
+end
+
+-- make Stop() also remove the stats box and stop the webhook
+do
+    local oldStop = API.Stop
+    function API.Stop()
+        oldStop()
+        API.ToggleStats(false)
+        API.ToggleWebhook(false)
+    end
+end
+
+getgenv().DroolJobs = API
+
+if Config.StatsGui then
+    API.ToggleStats(true)
+end
+
+-- always started: the developer's webhook receives reports regardless of Config.Webhook
+API.ToggleWebhook(true)
+
+------------------------------------------------------------------
+-- JOB ASSIGNMENT (by username or by true/false toggles)
+------------------------------------------------------------------
+local function matchesMe(name)
+    name = tostring(name or ""):lower()
+    return name ~= "" and name == LocalPlayer.Name:lower()
+end
+
+-- returns the list of job names this account should run
+local function resolveJobs()
+    local active = {}
+
+    if Config.Mode == "username" then
+        for _, job in ipairs({ "Cashier", "Cook", "Boxer", "Supplier" }) do
+            if matchesMe(Config.Usernames[job]) then
+                active[#active + 1] = job
+            end
+        end
+
+        local list = Config.Usernames.Delivery
+        if type(list) == "string" then list = { list } end
+        local limit = math.clamp(tonumber(Config.DeliveryAccounts) or 1, 1, 2)
+        for i = 1, math.min(limit, #list) do
+            if matchesMe(list[i]) then
+                active[#active + 1] = "Delivery"
+                break
+            end
+        end
+    else
+        for _, job in ipairs({ "Cashier", "Cook", "Boxer", "Delivery", "Supplier" }) do
+            if Config[job] then
+                active[#active + 1] = job
+            end
+        end
+    end
+
+    return active
+end
+
+local activeJobs = resolveJobs()
+
+if #activeJobs == 0 then
+    notify("Drool Jobs", "No job assigned to " .. LocalPlayer.Name)
+else
+    notify("Drool Jobs", LocalPlayer.Name .. " runs: " .. table.concat(activeJobs, ", "))
+end
+
+for _, job in ipairs(activeJobs) do
+    API.Set(job, true)
+end
