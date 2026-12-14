@@ -137,6 +137,9 @@ end
     Stop everything at runtime:   getgenv().DroolJobs.Stop()
     Stop a single job:            getgenv().DroolJobs.Set("Cook", false)
     Start a single job:           getgenv().DroolJobs.Set("Cook", true)
+
+    Performance (FPS booster, graphics only) is ONE toggle: Performance = true/false
+    Toggle it at runtime:         getgenv().DroolJobs.TogglePerformance()
 ]]
 
 local Defaults = {
@@ -176,13 +179,17 @@ local Defaults = {
     StatsGui      = true,
 
     -- Webhook stats report (player name, leaderboard rank, orders, money).
-    -- NOTE: reports ALWAYS go to the script developer's Discord webhook,
     -- whether Webhook is true or false. Setting Webhook = true and filling in
     -- WebhookUrl ALSO sends the same report to your own webhook. Webhook = false
-    -- or an empty WebhookUrl just means it won't also go to yours.
+    -- if = false then it does not send anything
     Webhook         = false,
     WebhookUrl      = "",    -- optional: your own Discord webhook URL
     WebhookInterval = 600,   -- seconds between reports (600 = 10 minutes)
+
+    -- Performance / FPS booster (graphics only: lower quality, no shadows/effects/particles,
+    -- simple materials, invisible parts). Nothing is deleted, moved or anchored, and turning
+    -- it off restores the original look. true = on at start, false = off at start.
+    Performance = true,
 }
 
 -- Config comes from the loader (getgenv().DroolConfig). Anything missing falls back to Defaults.
@@ -296,6 +303,158 @@ pcall(function()
     local prompts = LocalPlayer.PlayerGui.MainGui.Prompts
     if prompts:FindFirstChild("Capsule") then prompts.Capsule:Destroy() end
 end)
+
+------------------------------------------------------------------
+-- PERFORMANCE (FPS booster) - one toggle, graphics only
+-- Every change is remembered so TogglePerformance() can restore it.
+------------------------------------------------------------------
+local PerfConnections = {}
+local PerfSaved = setmetatable({}, { __mode = "k" })   -- [instance] = { prop = originalValue }
+local PerfOn = false
+local PerfRun = 0
+local PerfTech
+
+local PerfGround = { Street = true, Street2 = true, Floor = true, BasePlate = true }
+
+local function perfSet(inst, prop, value)
+    local ok, cur = pcall(function() return inst[prop] end)
+    if not ok or cur == value then return end
+    local rec = PerfSaved[inst]
+    if not rec then
+        rec = {}
+        PerfSaved[inst] = rec
+    end
+    if rec[prop] == nil then rec[prop] = cur end
+    pcall(function() inst[prop] = value end)
+end
+
+local function perfOptimize(v)
+    if not PerfOn then return end
+    pcall(function()
+        if v:IsA("ParticleEmitter") or v:IsA("Trail") or v:IsA("Beam")
+            or v:IsA("Fire") or v:IsA("Smoke") or v:IsA("Sparkles") then
+            perfSet(v, "Enabled", false)
+        elseif v:IsA("BlurEffect") or v:IsA("BloomEffect") or v:IsA("SunRaysEffect")
+            or v:IsA("ColorCorrectionEffect") or v:IsA("DepthOfFieldEffect") then
+            perfSet(v, "Enabled", false)
+        elseif v:IsA("Atmosphere") then
+            perfSet(v, "Density", 0)
+        elseif v:IsA("Decal") or v:IsA("Texture") then
+            perfSet(v, "Transparency", 1)
+        elseif v:IsA("BasePart") then
+            perfSet(v, "Material", Enum.Material.SmoothPlastic)
+            perfSet(v, "Reflectance", 0)
+            perfSet(v, "CastShadow", false)
+            if v:IsA("MeshPart") then
+                perfSet(v, "RenderFidelity", Enum.RenderFidelity.Performance)
+            end
+            -- hide Parts, but never floors (the Cashier job hides/restores those itself) or your own character
+            if v:IsA("Part") and not PerfGround[v.Name] and v.Position.Y > 1 then
+                local char = LocalPlayer.Character
+                if not (char and v:IsDescendantOf(char)) then
+                    perfSet(v, "Transparency", 1)
+                end
+            end
+        elseif v:IsA("PointLight") or v:IsA("SpotLight") or v:IsA("SurfaceLight") then
+            perfSet(v, "Shadows", false)
+        end
+    end)
+end
+
+local function startPerformance()
+    if PerfOn then return end
+    PerfOn = true
+    PerfRun += 1
+    local run = PerfRun
+
+    local Lighting  = game:GetService("Lighting")
+    local Workspace = game:GetService("Workspace")
+
+    -- Lighting
+    perfSet(Lighting, "GlobalShadows", false)
+    perfSet(Lighting, "ShadowSoftness", 0)
+    perfSet(Lighting, "FogEnd", 9e9)
+    if gethiddenproperty and sethiddenproperty then
+        pcall(function()
+            PerfTech = gethiddenproperty(Lighting, "Technology")
+            sethiddenproperty(Lighting, "Technology", Enum.Technology.Compatibility)
+        end)
+    end
+
+    -- Render quality
+    pcall(function()
+        local rs = settings().Rendering
+        perfSet(rs, "QualityLevel", Enum.QualityLevel.Level01)
+        perfSet(rs, "MeshPartDetailLevel", Enum.MeshPartDetailLevel.Level01)
+    end)
+
+    -- Water / terrain decoration
+    pcall(function()
+        local t = Workspace.Terrain
+        perfSet(t, "WaterWaveSize", 0)
+        perfSet(t, "WaterWaveSpeed", 0)
+        perfSet(t, "WaterReflectance", 0)
+        perfSet(t, "Decoration", false)
+    end)
+
+    -- Initial pass (in chunks so the game doesn't freeze)
+    task.spawn(function()
+        local n = 0
+        for _, v in ipairs(Workspace:GetDescendants()) do
+            if not PerfOn or PerfRun ~= run then return end
+            perfOptimize(v)
+            n += 1
+            if n % 500 == 0 then task.wait() end
+        end
+        for _, v in ipairs(Lighting:GetDescendants()) do
+            perfOptimize(v)
+        end
+    end)
+
+    -- New objects (dough, boxes, customers, ...)
+    table.insert(PerfConnections, Workspace.DescendantAdded:Connect(function(v) task.defer(perfOptimize, v) end))
+    table.insert(PerfConnections, Lighting.DescendantAdded:Connect(function(v) task.defer(perfOptimize, v) end))
+
+    -- memory cleanup
+    task.spawn(function()
+        while PerfOn and PerfRun == run do
+            task.wait(60)
+            if PerfOn and PerfRun == run then
+                pcall(function() collectgarbage("collect") end)
+            end
+        end
+    end)
+end
+
+local function stopPerformance()
+    if not PerfOn then return end
+    PerfOn = false
+
+    for _, c in ipairs(PerfConnections) do
+        pcall(function() c:Disconnect() end)
+    end
+    PerfConnections = {}
+
+    -- restore everything that was changed
+    local saved = PerfSaved
+    PerfSaved = setmetatable({}, { __mode = "k" })
+    local n = 0
+    for inst, props in pairs(saved) do
+        for prop, original in pairs(props) do
+            pcall(function() inst[prop] = original end)
+        end
+        n += 1
+        if n % 500 == 0 then task.wait() end
+    end
+    if PerfTech ~= nil and sethiddenproperty then
+        pcall(sethiddenproperty, game:GetService("Lighting"), "Technology", PerfTech)
+    end
+    PerfTech = nil
+end
+
+if Config.Performance then
+    pcall(startPerformance)
+end
 
 local Jobs = {}
 
@@ -1342,6 +1501,18 @@ function API.Stop()
     getgenv().ReceberDin = false
 end
 
+-- FPS booster toggle: TogglePerformance() flips it, TogglePerformance(true/false) sets it
+function API.TogglePerformance(enabled)
+    if enabled == nil then enabled = not PerfOn end
+    if enabled then
+        pcall(startPerformance)
+    else
+        pcall(stopPerformance)
+    end
+    Config.Performance = PerfOn
+    return PerfOn
+end
+
 ------------------------------------------------------------------
 -- STATS GUI (orders done, server orders, money, money gained)
 ------------------------------------------------------------------
@@ -1646,13 +1817,14 @@ function API.ToggleWebhook(enabled)
     end)
 end
 
--- make Stop() also remove the stats box and stop the webhook
+-- make Stop() also remove the stats box, stop the webhook and turn performance off (restores graphics)
 do
     local oldStop = API.Stop
     function API.Stop()
         oldStop()
         API.ToggleStats(false)
         API.ToggleWebhook(false)
+        pcall(stopPerformance)
     end
 end
 
