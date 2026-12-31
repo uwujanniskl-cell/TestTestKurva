@@ -297,9 +297,10 @@ end)
 -- right-click a toggle to give it a hotkey (Backspace clears it)
 -- all buyer hub tabs (Main, Misc, Extra, Teleports, Troll, Inventory, Emotes) are built in below
 
-local NAME = 'corpse'
+local NAME = '\u{1F355} Private Pizza Place Script' -- \u{1F355} = pizza emoji
+local LOGO_ID = '134086683745814' -- decal ID of the logo for the button in the game's top bar, empty = letter C
 local TOGGLE_KEY = Enum.KeyCode.RightShift
-local ACCENT = Color3.fromRGB(127, 158, 74)
+local ACCENT = Color3.fromHex('4fcf57') -- the green of the game's buy buttons
 local FOLDER = 'corpse' -- configs are saved here, in the workspace folder
 
 local Players = game:GetService('Players')
@@ -312,19 +313,23 @@ local player = Players.LocalPlayer
 local env = (getgenv and getgenv()) or _G
 if env.CorpseGui then pcall(env.CorpseGui.Destroy, env.CorpseGui) end
 
-local BG = Color3.fromRGB(32, 31, 29)
-local BAR = Color3.fromRGB(23, 22, 21)
-local FIELD = Color3.fromRGB(42, 40, 37)
-local OVER = Color3.fromRGB(54, 51, 47)
-local LINE = Color3.fromRGB(66, 63, 58)
-local EDGE = Color3.fromRGB(10, 10, 9)
-local TEXT = Color3.fromRGB(222, 217, 207)
-local DIM = Color3.fromRGB(148, 142, 131)
-local FONT, BOLD = Enum.Font.Arimo, Enum.Font.ArimoBold
+-- colours, font and images are the ones of the game's own Furniture window
+local BLUE, SHADOW = Color3.fromHex('9ab7c1'), Color3.fromHex('778e96') -- window / title outline
+local BG = Color3.fromHex('feefd4') -- cream
+local BAR = Color3.fromHex('dbcdb7') -- tabs that are not selected
+local FIELD = Color3.fromHex('e8dbc3')
+local OVER = Color3.fromHex('d5c7b2')
+local LINE = Color3.fromHex('e8dbc3')
+local EDGE = Color3.fromHex('cbb89c')
+local TEXT = Color3.fromHex('7d5c47')
+local DIM = Color3.fromHex('a6846d')
+local ORANGE, ORANGE_DARK = Color3.fromHex('f7a95a'), Color3.fromHex('cf8d4b')
+local STRIPES, COIN = 'rbxassetid://14365688635', 'rbxassetid://494791709'
+local FONT, BOLD = Enum.Font.FredokaOne, Enum.Font.FredokaOne
 local RIGHT, CENTER = Enum.TextXAlignment.Right, Enum.TextXAlignment.Center
 
-local W, H = 720, 430
-local BIG, SMALL = 10, 5 -- corner radius: window / controls
+local W, H = 900, 700 -- window size on a normal screen, it is fitted to the device below
+local BIG, SMALL = 8, 6 -- corner radius: window / controls
 local UI = { Tabs = {}, Flags = {}, Key = TOGGLE_KEY, Accent = ACCENT }
 env.CorpseGui = UI
 local conns, painted, toggles, binds = {}, {}, {}, {}
@@ -341,7 +346,7 @@ local function make(class, parent, props)
 		o.BackgroundColor3 = BG
 	end
 	if o:IsA('TextLabel') or o:IsA('TextButton') or o:IsA('TextBox') then
-		o.Font, o.TextSize, o.TextColor3, o.Text = FONT, 14, TEXT, ''
+		o.Font, o.TextSize, o.TextColor3, o.Text = FONT, 15, TEXT, ''
 	end
 	if o:IsA('GuiButton') then o.AutoButtonColor = false end
 	for k, v in pairs(props) do o[k] = v end
@@ -377,7 +382,7 @@ end
 
 local function textbox(parent, hint, props)
 	local box = make('TextBox', parent, props)
-	box.BackgroundColor3, box.PlaceholderText, box.PlaceholderColor3 = BAR, hint, DIM
+	box.BackgroundColor3, box.PlaceholderText, box.PlaceholderColor3 = FIELD, hint, DIM
 	box.TextXAlignment, box.ClearTextOnFocus, box.ClipsDescendants = Enum.TextXAlignment.Left, false, true
 	pad(box, 0, 8, 0, 8)
 	round(box)
@@ -444,95 +449,116 @@ end
 local gui = make('ScreenGui', game:GetService('CoreGui'), {
 	Name = 'CorpseGui', ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 999, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 })
-local screen = workspace.CurrentCamera.ViewportSize
-local main = make('Frame', gui, {
-	Size = UDim2.fromOffset(W, H), Active = true, Position = UDim2.fromOffset((screen.X - W) // 2, (screen.Y - H) // 2),
-})
-outline(main, EDGE)
+local main = make('Frame', gui, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(W, H), Active = true })
+main.BackgroundColor3 = BLUE
 round(main, BIG)
+round(make('ImageLabel', main, {
+	Name = 'Stripes', Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 0,
+	Image = STRIPES, ImageTransparency = 0.7, ScaleType = Enum.ScaleType.Tile, TileSize = UDim2.fromOffset(50, 50),
+}), BIG)
 
-local top = make('Frame', main, { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = BAR, Active = true })
-halfRound(top)
-label(top, NAME, { Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0, 120, 1, 0), Font = BOLD })
-draggable(top, main)
-local search = textbox(top, 'search', { Position = UDim2.new(1, -212, 0, 5), Size = UDim2.fromOffset(146, 20), TextSize = 13 })
+-- fits everything to the screen of the device (phone, tablet, PC, 4K) and again whenever it changes
+-- (rotated phone, resized Roblox window). the window always stays in the middle, like the game's own windows
+UI.Scale, UI.Scales, UI.Open = 1, {}, true
 
-local function topButton(str, x)
-	local b = make('TextButton', top, { Position = UDim2.new(1, x, 0, 0), Size = UDim2.fromOffset(28, 30), BackgroundTransparency = 1, Text = str, TextColor3 = DIM, TextSize = 15 })
-	on(b.MouseEnter, function() b.TextColor3 = TEXT end)
-	on(b.MouseLeave, function() b.TextColor3 = DIM end)
-	return b
+function UI:Zoom(o) -- this object zooms together with the window
+	table.insert(self.Scales, make('UIScale', o, { Scale = self.Scale }))
 end
-local hide, close = topButton('-', -58), topButton('x', -30)
 
+local function screenSize()
+	local cam = workspace.CurrentCamera
+	return cam and cam.ViewportSize or Vector2.new(1280, 720)
+end
+
+function UI:Fit()
+	local screen = screenSize()
+	if screen.X < 50 or screen.Y < 50 then return end -- not ready yet, runs again when it is
+	local maxW, maxH = screen.X * 0.95, screen.Y * 0.92
+	local big = math.min(screen.X / 1920, screen.Y / 1080)
+	local scale = big > 1 and math.min(big, 2) or math.clamp(math.min(maxW / W, maxH / H), 0.85, 1)
+	scale = math.min(scale, maxW / 640, maxH / 360) -- 640 x 360 is the smallest layout that still works
+	self.Scale = scale
+	for _, s in ipairs(self.Scales) do s.Scale = scale end
+	main.Size = UDim2.fromOffset(math.min(W, maxW / scale), math.min(H, maxH / scale))
+end
+
+UI:Zoom(main)
+UI:Fit()
+do
+	local sizeConn
+	local function watchCamera()
+		if sizeConn then sizeConn:Disconnect() end
+		local cam = workspace.CurrentCamera
+		if cam then sizeConn = cam:GetPropertyChangedSignal('ViewportSize'):Connect(function() UI:Fit() end) end
+	end
+	watchCamera()
+	on(workspace:GetPropertyChangedSignal('CurrentCamera'), function()
+		watchCamera()
+		UI:Fit()
+	end)
+	gui.Destroying:Connect(function() if sizeConn then sizeConn:Disconnect() end end)
+end
+
+local function outlined(o, color) -- the game draws its headlines with a text outline
+	o.TextStrokeColor3, o.TextStrokeTransparency = color, 0
+	return o
+end
+
+-- title row: headline, coins, close button
+local top = make('Frame', main, { Size = UDim2.new(1, 0, 0, 90), BackgroundTransparency = 1, Active = true, ZIndex = 1 })
+local title = outlined(label(top, NAME, { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 1), Size = UDim2.new(1, -432, 0, 38), Font = BOLD, TextColor3 = BG, TextScaled = true, TextXAlignment = CENTER, ZIndex = 4 }), SHADOW)
+make('UITextSizeConstraint', title, { MaxTextSize = 36 })
+
+local coins = round(make('Frame', top, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -57, 0, 8), Size = UDim2.fromOffset(156, 25), BackgroundColor3 = FIELD, ZIndex = 3 }), 16)
+make('ImageLabel', coins, { Position = UDim2.new(0, 0, 0.5, -14), Size = UDim2.fromOffset(28, 28), BackgroundTransparency = 1, Image = COIN, ZIndex = 4 })
+local coinText = label(coins, '0', { Position = UDim2.fromOffset(30, 0), Size = UDim2.new(1, -30, 1, 0), TextSize = 22, TextColor3 = Color3.fromHex('ffcd50'), TextXAlignment = CENTER, ZIndex = 6 })
+make('UIStroke', coinText, { Color = Color3.fromHex('9f5700'), Thickness = 1 })
+task.spawn(function()
+	local money = player:WaitForChild('Moneyz', 20)
+	if not money then coins.Visible = false return end
+	local function draw()
+		coinText.Text = tostring(math.floor(money.Value)):reverse():gsub('(%d%d%d)', '%1,'):reverse():gsub('^,', '')
+	end
+	draw()
+	on(money.Changed, draw)
+end)
+
+local close = round(make('TextButton', main, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -2, 0, 2), Size = UDim2.fromOffset(40, 40), BackgroundColor3 = Color3.fromHex('792323'), ZIndex = 5 }), 12)
+local closeFace = round(make('Frame', close, { Position = UDim2.fromOffset(0, -1), Size = UDim2.new(1, 0, 1, -1), BackgroundColor3 = Color3.fromHex('df4242') }), 12)
+label(closeFace, 'X', { Position = UDim2.fromOffset(0, 1), Size = UDim2.fromScale(1, 1), TextSize = 32, TextColor3 = Color3.fromHex('440202'), TextXAlignment = CENTER, ZIndex = 2 })
+label(closeFace, 'X', { Size = UDim2.fromScale(1, 1), TextSize = 32, TextColor3 = BG, TextXAlignment = CENTER, ZIndex = 3 })
+hover(closeFace, Color3.fromHex('df4242'), Color3.fromHex('f05a5a'))
+
+-- upper tab: shows the selected category, the search box sits next to it
+local headTab = round(make('Frame', main, { Position = UDim2.fromOffset(150, 40), Size = UDim2.fromOffset(170, 58), BackgroundColor3 = BG, ZIndex = 1 }), 12)
+local headText = label(headTab, '', { Size = UDim2.new(1, 0, 0, 50), TextSize = 24, TextColor3 = DIM, TextXAlignment = CENTER })
+local search = textbox(top, 'Search', { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 52), Size = UDim2.fromOffset(200, 28), TextSize = 17, ZIndex = 3 })
+search.UICorner.CornerRadius = UDim.new(0, 14)
+
+-- categories on the left
 local tabRow = make('ScrollingFrame', main, {
-	Position = UDim2.fromOffset(0, 30), Size = UDim2.new(1, 0, 0, 25), BackgroundColor3 = BAR, ClipsDescendants = true, CanvasSize = UDim2.new(),
-	AutomaticCanvasSize = Enum.AutomaticSize.X, ScrollingDirection = Enum.ScrollingDirection.X, ScrollBarThickness = 0,
-	ScrollingEnabled = UIS.TouchEnabled, ElasticBehavior = Enum.ElasticBehavior.Never,
+	Position = UDim2.fromOffset(8, 90), Size = UDim2.new(0, 142, 1, -140), BackgroundTransparency = 1, ClipsDescendants = true, CanvasSize = UDim2.new(),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 0, ZIndex = 1,
 })
-make('UIListLayout', tabRow, { FillDirection = Enum.FillDirection.Horizontal, SortOrder = Enum.SortOrder.LayoutOrder })
-pad(tabRow, 0, 8, 0, 8)
+make('UIListLayout', tabRow, { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, -5) })
 
--- window too small for all tabs: mouse wheel over the tab bar (or the arrows, or a swipe) scrolls them
-local tabTarget = 0
-local function tabMax() return math.max(0, tabRow.AbsoluteCanvasSize.X - tabRow.AbsoluteSize.X) end
-local function scrollTabs(x)
-	tabTarget = math.clamp(x, 0, tabMax())
-	fade(tabRow, { CanvasPosition = Vector2.new(tabTarget, 0) })
-end
-local function tabArrow(str, x, dir)
-	local b = make('TextButton', main, { Position = UDim2.new(x, x == 1 and -18 or 0, 0, 30), Size = UDim2.fromOffset(18, 25), BackgroundColor3 = BAR, Text = str, TextColor3 = DIM, Font = BOLD, ZIndex = 5, Visible = false })
-	on(b.MouseEnter, function() b.TextColor3 = TEXT end)
-	on(b.MouseLeave, function() b.TextColor3 = DIM end)
-	on(b.Activated, function() scrollTabs(tabRow.CanvasPosition.X + dir * 120) end)
-	return b
-end
-local tabLeft, tabRight = tabArrow('<', 0, -1), tabArrow('>', 1, 1)
-local function drawArrows()
-	local x, max = tabRow.CanvasPosition.X, tabMax()
-	tabLeft.Visible, tabRight.Visible = x > 1, x < max - 1
-end
-on(tabRow:GetPropertyChangedSignal('CanvasPosition'), drawArrows)
-on(tabRow:GetPropertyChangedSignal('AbsoluteCanvasSize'), drawArrows)
-on(tabRow:GetPropertyChangedSignal('AbsoluteSize'), function()
-	if tabRow.CanvasPosition.X > tabMax() then scrollTabs(tabMax()) end
-	drawArrows()
-end)
-on(UIS.InputChanged, function(i)
-	if i.UserInputType ~= Enum.UserInputType.MouseWheel or not main.Visible or tabMax() <= 0 then return end
-	local p, s, m = tabRow.AbsolutePosition, tabRow.AbsoluteSize, i.Position
-	if m.X < p.X or m.X > p.X + s.X or m.Y < p.Y or m.Y > p.Y + s.Y then return end
-	if math.abs(tabTarget - tabRow.CanvasPosition.X) > 200 then tabTarget = tabRow.CanvasPosition.X end
-	scrollTabs(tabTarget - i.Position.Z * 60)
-end)
-
-local foot = make('Frame', main, { Position = UDim2.new(0, 0, 1, -22), Size = UDim2.new(1, 0, 0, 22), BackgroundColor3 = BAR })
-halfRound(foot, true)
-local info = label(foot, '', { Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0.4, 0, 1, 0), TextColor3 = DIM, TextSize = 13 })
-local status = label(foot, player.Name, { Position = UDim2.new(0.4, 0, 0, 0), Size = UDim2.new(0.6, -24, 1, 0), TextColor3 = DIM, TextSize = 13, TextXAlignment = RIGHT, TextTruncate = Enum.TextTruncate.AtEnd })
-
--- resize corner
-local grip = make('TextButton', foot, { Position = UDim2.new(1, -18, 0, 4), Size = UDim2.fromOffset(18, 18), BackgroundTransparency = 1 })
-for _, p in ipairs({ { 11, 3 }, { 11, 7 }, { 7, 7 }, { 11, 11 }, { 7, 11 }, { 3, 11 } }) do
-	make('Frame', grip, { Position = UDim2.fromOffset(p[1], p[2]), Size = UDim2.fromOffset(2, 2), BackgroundColor3 = DIM })
-end
-local grab, size
-track(grip, function(i, first)
-	if first then grab, size = i.Position, main.AbsoluteSize end
-	local d = i.Position - grab
-	main.Size = UDim2.fromOffset(math.clamp(size.X + d.X, 480, 1000), math.clamp(size.Y + d.Y, 300, 800))
-end)
+-- status texts below the categories
+local info = outlined(label(main, '', { Position = UDim2.new(0, 10, 1, -26), Size = UDim2.fromOffset(136, 18), TextColor3 = BG, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd }), SHADOW)
+local status = outlined(label(main, player.Name, { Position = UDim2.new(0, 10, 1, -46), Size = UDim2.fromOffset(136, 20), TextColor3 = BG, TextSize = 14, TextTruncate = Enum.TextTruncate.AtEnd }), SHADOW)
 
 -- shown while the window is hidden
-local back = make('TextButton', gui, { Position = UDim2.new(0, 12, 1, -40), Size = UDim2.fromOffset(66, 24), BackgroundColor3 = BAR, Text = NAME, Font = BOLD, Visible = false })
+local back = make('TextButton', gui, { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 12, 1, -16), Size = UDim2.fromOffset(0, 24), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = BAR, Text = NAME, Font = BOLD, Visible = false })
+pad(back, 0, 10, 0, 10)
 outline(back)
 round(back)
 hover(back, BAR, FIELD)
+UI:Zoom(back)
 
 -- list of toggles that have a hotkey
-local keyList = make('Frame', gui, { Position = UDim2.new(1, -182, 0, 300), Size = UDim2.fromOffset(170, 0), AutomaticSize = Enum.AutomaticSize.Y, Active = true, Visible = false })
+local keyList = make('Frame', gui, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0.3, 0), Size = UDim2.fromOffset(170, 0), AutomaticSize = Enum.AutomaticSize.Y, Active = true, Visible = false })
 outline(keyList, EDGE)
 round(keyList, BIG)
+UI:Zoom(keyList)
 make('UIListLayout', keyList, { SortOrder = Enum.SortOrder.LayoutOrder })
 local keyHead = make('Frame', keyList, { Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = BAR })
 halfRound(keyHead)
@@ -558,6 +584,7 @@ local tip = label(gui, '', { AutomaticSize = Enum.AutomaticSize.XY, BackgroundCo
 pad(tip, 4, 7, 4, 7)
 outline(tip)
 round(tip)
+UI:Zoom(tip)
 local tipId = 0
 local function addTip(o, str)
 	on(o.MouseEnter, function()
@@ -575,11 +602,111 @@ local function addTip(o, str)
 	end)
 end
 
-function UI:Show(state)
-	main.Visible, back.Visible = state, not state
+-- one window at a time: uses the game's own window manager. opening this menu closes the open game window,
+-- opening a game window closes this menu, and chat / player list / hotbar step aside while they are underneath
+local Windows = { Hidden = {} }
+local LEAVE_OPEN = { Paycheck = true, Tutorial = true, CustomizePet = true, ChooseJob = true }
+
+function Windows:CloseOthers()
+	for object, w in pairs(self.Manager.Data) do
+		if type(w) == 'table' and w.Type == 'Window' and w.RealVisibility and not w.IsCoreGuiWindow and not LEAVE_OPEN[w.Name] then
+			pcall(function()
+				self.Events.WindowManuallyClosed:Fire(object)
+				w:SetVisible(false)
+			end)
+		end
+	end
+end
+
+function Windows:MakeRoom(center, half) -- center and half size of this menu on the screen
+	for _, name in ipairs({ 'Backpack', 'PlayerList', 'ChatWindow', 'GamepadMoneyz', 'ChristmasCountdown' }) do
+		local w = self.Manager.DataNames[name]
+		if w and w.Object.Visible and w.Disabled == false and w.CanBeOverriden then
+			local o, p = w.Object, w.OriginalPosition
+			local area, areaSize, size = o.Parent.AbsolutePosition, o.Parent.AbsoluteSize, o.AbsoluteSize
+			local x = area.X + p.X.Scale * areaSize.X + p.X.Offset - o.AnchorPoint.X * size.X
+			local y = area.Y + p.Y.Scale * areaSize.Y + p.Y.Offset - o.AnchorPoint.Y * size.Y
+			if x < center.X + half.X and x + size.X > center.X - half.X and y < center.Y + half.Y and y + size.Y > center.Y - half.Y then
+				w:SetVisible(false)
+				w.Disabled = true
+				table.insert(self.Hidden, w)
+			end
+		end
+	end
+end
+
+function Windows:GiveBack(newWindow) -- a game window that just opened takes them over and shows them again when it closes
+	local list = self.Hidden
+	self.Hidden = {}
+	for _, w in ipairs(list) do
+		if newWindow then
+			table.insert(newWindow.WindowsOverriding, w.Object)
+		else
+			w.Disabled = false
+			pcall(w.SetVisible, w, true)
+		end
+	end
+end
+
+function Windows:Opened(closeOthers)
+	if not self.Manager then return end
+	local center, half = gui.AbsolutePosition + gui.AbsoluteSize / 2, main.AbsoluteSize / 2
+	task.spawn(function() -- own thread, game code must not be able to stop the menu
+		local ok, err = pcall(function()
+			if closeOthers then self:CloseOthers() end
+			self:MakeRoom(center, half)
+		end)
+		if not ok then warn('[corpse] windows: ' .. tostring(err)) end
+	end)
+end
+
+-- slides in from the left and out to the right, same time and movement as the game's windows
+local slide
+function UI:Show(state, newWindow)
+	if state == self.Open then return end
+	self.Open = state
+	back.Visible = not state and not self.HasMenuButton -- the button in the top bar opens it again
 	tipId += 1
 	tip.Visible = false
+	if slide then slide:Cancel() end
+	local half = main.Size.X.Offset * self.Scale / 2
+	if state then
+		if not main.Visible then main.Position = UDim2.new(0, -half, 0.5, 0) end
+		main.Visible = true
+		slide = TweenService:Create(main, TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { Position = UDim2.fromScale(0.5, 0.5) })
+		slide:Play()
+		Windows:Opened(true)
+	else
+		slide = TweenService:Create(main, TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.In), { Position = UDim2.new(1, half, 0.5, 0) })
+		slide:Play()
+		task.delay(0.3, function()
+			if not self.Open then main.Visible = false end
+		end)
+		task.spawn(function() Windows:GiveBack(newWindow) end)
+	end
 end
+
+task.spawn(function()
+	local ok, err = pcall(function()
+		local playerGui = player:WaitForChild('PlayerGui')
+		local manager = require(playerGui:WaitForChild('GuiManager', 20))
+		Windows.Events = playerGui:WaitForChild('UIEvents', 20)
+		on(Windows.Events.WindowVisibilityChanged.Event, function(object, visible)
+			if not visible or not UI.Open then return end
+			local w = manager.Data[object]
+			if not w or w.IsCoreGuiWindow or w.Name == 'Paycheck' then return end
+			-- the present window is closed again at once while presents are opened automatically
+			if w.Name == 'PresentMenu' then
+				task.wait(0.5)
+				if not w.RealVisibility or not UI.Open then return end
+			end
+			UI:Show(false, w)
+		end)
+		Windows.Manager = manager
+	end)
+	if not ok then return warn('[corpse] game windows not found: ' .. tostring(err)) end
+	if UI.Open then Windows:Opened(false) end
+end)
 
 function UI:SetAccent(color)
 	self.Accent = color
@@ -591,9 +718,9 @@ local noteId = 0
 function UI:Notify(str) -- short message in the bottom bar
 	noteId += 1
 	local id = noteId
-	status.Text, status.TextColor3 = str, TEXT
+	status.Text = str
 	task.delay(4, function()
-		if id == noteId then status.Text, status.TextColor3 = player.Name, DIM end
+		if id == noteId then status.Text = player.Name end
 	end)
 end
 
@@ -605,14 +732,15 @@ function UI:Log(str) -- newest line on top
 end
 
 function UI:Destroy()
+	if self.Open then task.spawn(function() Windows:GiveBack() end) end
+	self.Open = false
 	for _, c in ipairs(conns) do c:Disconnect() end
 	gui:Destroy()
 	if env.CorpseGui == self then env.CorpseGui = nil end
 end
 
-on(hide.Activated, function() UI:Show(false) end)
 on(back.Activated, function() UI:Show(true) end)
-on(close.Activated, function() UI:Destroy() end)
+on(close.Activated, function() UI:Show(false) end) -- closes like in the game, "Unload" is in Settings
 
 -- keyboard: either catches a new hotkey or fires the existing ones
 local catching
@@ -626,7 +754,7 @@ on(UIS.InputBegan, function(i, typing)
 		return
 	end
 	if typing then return end
-	if i.KeyCode == UI.Key then UI:Show(not main.Visible) end
+	if i.KeyCode == UI.Key then UI:Show(not UI.Open) end
 	for _, t in ipairs(toggles) do
 		if t.Key == i.KeyCode then t:Set(not t.Value) end
 	end
@@ -654,39 +782,27 @@ function UI:Select(tab)
 	for _, t in ipairs(self.Tabs) do
 		local active = t == tab
 		t.Page.Visible = active
-		t.Button.BackgroundTransparency = active and 0 or 1
-		t.Button.TextColor3 = active and TEXT or DIM
+		t.Button.BackgroundColor3 = active and BG or BAR
+		t.Button.ZIndex = active and 3 or 2
 	end
-	-- bring the chosen tab fully into view
-	task.defer(function()
-		if self.Current ~= tab or tabMax() <= 0 then return end
-		local left = tab.Button.AbsolutePosition.X - tabRow.AbsolutePosition.X
-		local right = left + tab.Button.AbsoluteSize.X
-		local x = tabRow.CanvasPosition.X
-		if left < 20 then
-			scrollTabs(x + left - 20)
-		elseif right > tabRow.AbsoluteSize.X - 20 then
-			scrollTabs(x + right - tabRow.AbsoluteSize.X + 20)
-		end
-	end)
+	headText.Text = tab.Name
 end
 
 function UI:Tab(name)
 	local tab = setmetatable({ Name = name, Groups = {}, Columns = {} }, Tab)
-	tab.Button = make('TextButton', tabRow, { AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.new(0, 0, 1, 8), Text = name, LayoutOrder = #self.Tabs })
-	pad(tab.Button, 0, 14, 8, 14) -- the lower 8 px are clipped, only the top looks round
-	round(tab.Button, 7)
+	tab.Button = round(make('TextButton', tabRow, { Size = UDim2.new(1, 5, 0, 45), BackgroundColor3 = BAR, LayoutOrder = #self.Tabs, ZIndex = 2 }), 8)
+	label(tab.Button, name, { Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -15, 1, 0), TextSize = 20, TextColor3 = DIM, TextTruncate = Enum.TextTruncate.AtEnd })
 	tab.Page = make('ScrollingFrame', main, {
-		Position = UDim2.fromOffset(0, 55), Size = UDim2.new(1, 0, 1, -77), BackgroundTransparency = 1, CanvasSize = UDim2.new(),
-		AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 4, ScrollBarImageColor3 = LINE, ScrollingDirection = Enum.ScrollingDirection.Y,
+		Position = UDim2.fromOffset(150, 90), Size = UDim2.new(1, -160, 1, -100), BackgroundColor3 = BG, CanvasSize = UDim2.new(), ZIndex = 2,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 10, ScrollBarImageColor3 = Color3.new(1, 1, 1), ScrollingDirection = Enum.ScrollingDirection.Y,
 	})
 	for i = 1, 2 do
 		local col = make('Frame', tab.Page, {
-			Position = UDim2.new(0.5 * (i - 1), i == 1 and 12 or 6, 0, 0), Size = UDim2.new(0.5, -18, 0, 0),
+			Position = UDim2.new(0.5 * (i - 1), i == 1 and 8 or 2, 0, 0), Size = UDim2.new(0.5, i == 1 and -14 or -16, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1,
 		})
-		pad(col, 18, 0, 10, 0)
-		make('UIListLayout', col, { Padding = UDim.new(0, 18), SortOrder = Enum.SortOrder.LayoutOrder })
+		pad(col, 10, 0, 10, 0)
+		make('UIListLayout', col, { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder })
 		tab.Columns[i] = col
 	end
 	on(tab.Button.Activated, function() self:Select(tab) end)
@@ -700,7 +816,7 @@ end
 function Tab:Sub(name)
 	if not self.Subs then
 		self.Subs = {}
-		self.SubBar = make('Frame', self.Page, { Position = UDim2.fromOffset(12, 12), Size = UDim2.new(1, -24, 0, 26), BackgroundColor3 = BAR })
+		self.SubBar = make('Frame', self.Page, { Position = UDim2.fromOffset(8, 8), Size = UDim2.new(1, -22, 0, 30), BackgroundColor3 = BAR })
 		outline(self.SubBar)
 		round(self.SubBar, 7)
 		pad(self.SubBar, 3, 3, 3, 3)
@@ -708,15 +824,15 @@ function Tab:Sub(name)
 		for _, col in ipairs(self.Columns) do col.Visible = false end
 	end
 	local sub = { Name = name, Tab = self, Columns = {} }
-	sub.Button = make('TextButton', self.SubBar, { Size = UDim2.new(1, 0, 1, 0), Text = name, TextColor3 = DIM, BackgroundColor3 = FIELD, BackgroundTransparency = 1, LayoutOrder = #self.Subs })
+	sub.Button = make('TextButton', self.SubBar, { Size = UDim2.new(1, 0, 1, 0), Text = name, TextColor3 = DIM, BackgroundColor3 = BG, BackgroundTransparency = 1, LayoutOrder = #self.Subs })
 	round(sub.Button, 5)
 	for i, base in ipairs(self.Columns) do
 		local col = make('Frame', self.Page, {
 			Position = UDim2.new(base.Position.X.Scale, base.Position.X.Offset, 0, 38), Size = base.Size,
 			AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Visible = false,
 		})
-		pad(col, 18, 0, 10, 0)
-		make('UIListLayout', col, { Padding = UDim.new(0, 18), SortOrder = Enum.SortOrder.LayoutOrder })
+		pad(col, 10, 0, 10, 0)
+		make('UIListLayout', col, { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder })
 		sub.Columns[i] = col
 	end
 	table.insert(self.Subs, sub)
@@ -745,12 +861,11 @@ end
 function Tab:Group(name, column) -- column 1 = left, 2 = right
 	local columns = self.BuildSub and self.BuildSub.Columns or self.Columns
 	local box = make('Frame', columns[column or #self.Groups % 2 + 1], { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = #self.Groups })
-	outline(box)
-	round(box, 7)
-	local t = label(box, name, { AutomaticSize = Enum.AutomaticSize.X, Position = UDim2.fromOffset(8, -8), Size = UDim2.fromOffset(0, 16), Font = BOLD, ZIndex = 3, BackgroundTransparency = 0 })
-	pad(t, 0, 4, 0, 4)
+	outline(box).Thickness = 2
+	round(box, 8)
+	outlined(label(box, name, { Position = UDim2.fromOffset(0, 5), Size = UDim2.new(1, 0, 0, 20), Font = BOLD, TextSize = 20, TextColor3 = DIM, TextXAlignment = CENTER, ZIndex = 3 }), BG)
 	local inner = make('Frame', box, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 })
-	pad(inner, 14, 12, 12, 12)
+	pad(inner, 32, 12, 12, 12)
 	make('UIListLayout', inner, { Padding = UDim.new(0, 7), SortOrder = Enum.SortOrder.LayoutOrder })
 	local group = setmetatable({ Id = (self.IdName or self.Name) .. '/' .. name, Box = box, Inner = inner, Rows = {}, Sub = self.BuildSub }, Group)
 	table.insert(self.Groups, group)
@@ -812,13 +927,13 @@ function Group:Buttons(list, opts) -- { { 'Name', callback }, ... } side by side
 	local r = row(self, 24, table.concat(names, ' '), opts)
 	for i, item in ipairs(list) do
 		local n = #list
-		local b = make('TextButton', r, { Position = UDim2.new((i - 1) / n, (i - 1) * 7 / n, 0, 0), Size = UDim2.new(1 / n, -7 * (n - 1) / n, 1, 0), BackgroundColor3 = FIELD, Text = item[1] })
-		outline(b)
+		local b = make('TextButton', r, { Position = UDim2.new((i - 1) / n, (i - 1) * 7 / n, 0, 0), Size = UDim2.new(1 / n, -7 * (n - 1) / n, 1, 0), BackgroundColor3 = ORANGE, Text = item[1], TextColor3 = Color3.new(1, 1, 1), TextTruncate = Enum.TextTruncate.AtEnd })
+		outlined(b, ORANGE_DARK)
 		round(b)
-		hover(b, FIELD, OVER)
-		on(b.MouseButton1Down, function() b.BackgroundColor3 = BAR end)
+		hover(b, ORANGE, Color3.fromHex('ffbd78'))
+		on(b.MouseButton1Down, function() b.BackgroundColor3 = ORANGE_DARK end)
 		on(b.Activated, function()
-			fade(b, { BackgroundColor3 = OVER })
+			fade(b, { BackgroundColor3 = Color3.fromHex('ffbd78') })
 			run(item[1], item[2])
 		end)
 	end
@@ -831,10 +946,10 @@ end
 function Group:Toggle(str, default, callback, opts)
 	local hit = make('TextButton', row(self, 18, str, opts), { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
 	local box = make('Frame', hit, { Position = UDim2.fromOffset(1, 2), Size = UDim2.fromOffset(14, 14), BackgroundColor3 = FIELD })
-	outline(box)
+	outline(box, EDGE)
 	round(box, 4)
-	local fill = make('Frame', box, { Position = UDim2.fromOffset(3, 3), Size = UDim2.fromOffset(8, 8) })
-	round(fill, 2)
+	local fill = make('Frame', box, { Position = UDim2.fromOffset(2, 2), Size = UDim2.fromOffset(10, 10) })
+	round(fill, 3)
 	paint(fill)
 	local l = label(hit, str, { Position = UDim2.fromOffset(24, 0), Size = UDim2.new(1, -24, 1, 0) })
 	local k = label(hit, '', { Size = UDim2.fromScale(1, 1), TextColor3 = DIM, TextSize = 13, TextXAlignment = RIGHT })
@@ -879,7 +994,7 @@ function Group:Slider(str, min, max, default, unit, callback, opts) -- opts.step
 	local fill = make('Frame', bar, { Size = UDim2.fromScale(0, 1) })
 	round(fill)
 	paint(fill)
-	local num = label(bar, '', { Size = UDim2.fromScale(1, 1), TextSize = 13, TextXAlignment = CENTER, ZIndex = 2, TextStrokeTransparency = 0.5 })
+	local num = label(bar, '', { Size = UDim2.fromScale(1, 1), TextSize = 13, TextXAlignment = CENTER, ZIndex = 2, TextStrokeColor3 = BG, TextStrokeTransparency = 0 })
 	local api = { Name = str }
 	function api:Set(v, quiet)
 		v = math.clamp(math.round(v / step) * step, min, max)
@@ -1089,8 +1204,7 @@ function UI:Save(name)
 	name = name:gsub('[^%w%-_ ]', '')
 	if not canSave then return self:Notify('This executor cannot write files') end
 	if name == '' then return self:Notify('Type a config name first') end
-	local p, s = main.AbsolutePosition - gui.AbsolutePosition, main.AbsoluteSize
-	local data = { window = { p.X, p.Y, s.X, s.Y }, flags = {} }
+	local data = { flags = {} }
 	for id, api in pairs(self.Flags) do data.flags[id] = api.Dump() end
 	writefile(path(name), HttpService:JSONEncode(data))
 	self:Notify('Saved ' .. name)
@@ -1103,14 +1217,13 @@ function UI:Load(name)
 	local ok, data = pcall(function() return HttpService:JSONDecode(readfile(path(name))) end)
 	if not ok then return self:Notify('Config is damaged') end
 	for id, value in pairs(data.flags) do
+		if id == 'Extra/Cashier/Legit Cashier' then id = 'Main/Cashier Stuff/Legit Cashier' end -- moved, older configs keep working
 		local api = self.Flags[id]
 		if api then
 			local fine, err = pcall(api.Load, value)
 			if not fine then self:Log('could not load ' .. id .. ': ' .. tostring(err)) end
 		end
 	end
-	local w = data.window
-	main.Position, main.Size = UDim2.fromOffset(w[1], w[2]), UDim2.fromOffset(w[3], w[4])
 	self:Notify('Loaded ' .. name)
 	self:Log('loaded config ' .. name)
 end
@@ -1155,7 +1268,8 @@ local function tween(obj, time, props)
 end
 
 -- notifications: small cards top right (also written to the Log tab)
-local toasts = make('Frame', gui, { Position = UDim2.new(1, -272, 0, 12), Size = UDim2.new(0, 260, 1, -24), BackgroundTransparency = 1 })
+local toasts = make('Frame', gui, { AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -12, 1, -12), Size = UDim2.new(0, 260, 1, -24), BackgroundTransparency = 1 })
+UI:Zoom(toasts)
 make('UIListLayout', toasts, { Padding = UDim.new(0, 6), VerticalAlignment = Enum.VerticalAlignment.Bottom, SortOrder = Enum.SortOrder.LayoutOrder })
 
 local Window = {}
@@ -1242,7 +1356,7 @@ local function addTextbox(group, o) -- callback(text, enterPressed) runs every t
 	return handle
 end
 
-local HEIGHT = { Section = 30, Toggle = 25, Slider = 43, Button = 31, Textbox = 51 }
+local HEIGHT = { Section = 54, Toggle = 25, Slider = 43, Button = 31, Textbox = 51 }
 
 local function wrapTab(name)
 	local tab = UI:Tab(name)
@@ -1600,6 +1714,182 @@ do
                 setFloorsHidden(false)
                 CashierWorkerRunning = false
             end)
+        end
+    })
+end
+
+do
+    local cashier = {session = 0, ready = false, part = nil}
+
+    local function setupCashier()
+        if cashier.ready then return true end
+
+        local TARGET_REGISTER = workspace:WaitForChild("Register3")
+        local REACH_DISTANCE = 12
+        local CLICK_BUBBLE_DELAY_MS = 50
+        local SELECT_RESPONSE_DELAY_MS = 100
+        local ORDER_COMPLETE_DELAY_MS = 250
+        local MIN_CYCLE_DELAY_MS = 270
+        local MAX_CYCLE_DELAY_MS = 320
+
+        local function waitMs(ms) task.wait(ms / 1000) end
+
+        local EventHandler
+        for _, v in pairs(getgc()) do
+            if typeof(v) == "function" then
+                local info = debug.getinfo(v)
+                if info and info.name == "GetEventHandler" then
+                    EventHandler = v
+                    break
+                end
+            end
+        end
+        if not EventHandler then warn("[Cashier] GetEventHandler not found") return false end
+
+        local ok, Table2 = pcall(getupvalue, EventHandler, 1)
+        if not ok or type(Table2) ~= "table" then warn("[Cashier] Failed to get upvalue table") return false end
+
+        for i, v in pairs(Table2) do
+            if i == "OrderComplete" and typeof(v) == "table" and v.Remote then
+                v.Remote.Name = i
+            end
+        end
+
+        local Events = ReplicatedStorage:WaitForChild("Communication"):WaitForChild("Events")
+
+        local function FindChildByIndexSequence(Parent, IndexSequence)
+            local Current = Parent
+            for _, Index in ipairs(IndexSequence) do
+                if not Current then return nil end
+                Current = Current:FindFirstChild(tostring(Index))
+            end
+            return Current
+        end
+
+        local function GetDistanceToCustomer(customerHRP)
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if not hrp or not customerHRP then return math.huge end
+            return (hrp.Position - customerHRP.Position).Magnitude
+        end
+
+        local InstantTalk = {Timeout = 8, LastHandled = {}}
+        InstantTalk.OrderConnection = workspace.GameService.RecivedCustomerOrder.OnClientEvent
+
+        function InstantTalk:CanTalkToCustomer(Customer)
+            local Head = Customer:FindFirstChild("Head")
+            if not Head then return false end
+
+            local bubblesGui = LocalPlayer.PlayerGui:FindFirstChild("CustomerBubbles")
+            local hasVisibleBubble = false
+            if bubblesGui then
+                for _, v in ipairs(bubblesGui:GetChildren()) do
+                    if v.Adornee == Head and v.Enabled then
+                        hasVisibleBubble = true
+                        break
+                    end
+                end
+            end
+
+            local dist = GetDistanceToCustomer(Customer:FindFirstChild("HumanoidRootPart"))
+            local last = self.LastHandled[Customer:GetDebugId()]
+            if last and tick() - last < 0.3 then return false end
+
+            return hasVisibleBubble and dist <= REACH_DISTANCE
+        end
+
+        function InstantTalk:HandleCustomer(Customer)
+            local correct = FindChildByIndexSequence(Customer, {"Head", "DialogSimple", "Correct"})
+            if not correct then return false end
+            local head = Customer.Head
+
+            workspace.Dialog:FireServer("ClickedBubble", head)
+            waitMs(CLICK_BUBBLE_DELAY_MS)
+            workspace.Dialog:FireServer("ResponseSelected", correct, head)
+            waitMs(SELECT_RESPONSE_DELAY_MS)
+
+            local OrderString
+            local conn
+            conn = self.OrderConnection:Connect(function(Order)
+                OrderString = Order
+                conn:Disconnect()
+            end)
+
+            local t = 0
+            repeat task.wait(0.1) t += 0.1 until OrderString or t >= self.Timeout
+
+            if OrderString then
+                waitMs(ORDER_COMPLETE_DELAY_MS)
+                Events.OrderComplete:FireServer(Customer, OrderString, TARGET_REGISTER)
+                Customer:SetAttribute("AlreadyHandled", true)
+                self.LastHandled[Customer:GetDebugId()] = tick()
+                return true
+            end
+
+            conn:Disconnect()
+            return false
+        end
+
+        function cashier.run(session)
+            while cashier.session == session do
+                local handled = false
+                for _, Customer in ipairs(workspace.Customers:GetChildren()) do
+                    if cashier.session ~= session then break end
+                    if InstantTalk:CanTalkToCustomer(Customer) then
+                        handled = InstantTalk:HandleCustomer(Customer)
+                        break
+                    end
+                end
+
+                if handled then
+                    waitMs(math.random(MIN_CYCLE_DELAY_MS, MAX_CYCLE_DELAY_MS))
+                else
+                    task.wait(0.05)
+                end
+            end
+        end
+
+        cashier.ready = true
+        return true
+    end
+
+    Tab:AddToggle({
+        Name = "Legit Cashier",
+        Default = false,
+        Callback = function(Value)
+            cashier.session += 1
+
+            if cashier.part then
+                cashier.part:Destroy()
+                cashier.part = nil
+            end
+
+            if not Value then
+                for _, p in ipairs(Players:GetPlayers()) do
+                    if p ~= Players.LocalPlayer and p.Character and p.Character.Parent == nil then
+                        p.Character.Parent = workspace
+                    end
+                end
+                return
+            end
+
+            if not setupCashier() then return end
+
+            local character = Players.LocalPlayer.Character or Players.LocalPlayer.CharacterAdded:Wait()
+            character:WaitForChild("HumanoidRootPart")
+            local size = character:GetExtentsSize()
+
+            local part = Instance.new("Part")
+            part.Size = Vector3.new(size.X, 0.2, size.Z)
+            part.Anchored = true
+            part.CanCollide = false
+            part.Color = Color3.fromRGB(0, 255, 0)
+            part.Material = Enum.Material.Neon
+            part.CFrame = CFrame.new(48.5161629, 3.80013371, 112.588791, -0.999803782, 7.88716221e-08, 0.0198089201, 7.8796603e-08, 1, -4.56750016e-09, -0.0198089201, -3.00572833e-09, -0.999803782)
+            part.Parent = workspace
+            cashier.part = part
+
+            task.spawn(cashier.run, cashier.session)
         end
     })
 end
@@ -2675,7 +2965,7 @@ end
 
 Tab:AddSection("Boxer Stuff")
 
-local pizzaJobs = {} -- New Boxer / New Delivery and the old toggles switch each other off
+local pizzaJobs = {} -- Boxer 2.0 / Tp Delivery and the old toggles switch each other off
 
 do
     local player = Players.LocalPlayer
@@ -2774,6 +3064,24 @@ do
         return false
     end
 
+    local boxRemoteReady = false -- true after the first box was really opened
+    local fetchId = 0
+    local function notifyFetch()
+        fetchId += 1
+        local id = fetchId
+        if boxRemoteReady then
+            Window:Notify({ Title = "Boxer", Content = "Remote already fetched, starting.", Duration = 4 })
+            return
+        end
+        Window:Notify({ Title = "Boxer", Content = "Fetching the box remote...", Duration = 6 })
+        task.spawn(function()
+            while boxerEnabled and id == fetchId and not boxRemoteReady do task.wait(0.2) end
+            if boxerEnabled and id == fetchId then
+                Window:Notify({ Title = "Boxer", Content = "Remote fetched, boxing now.", Duration = 4 })
+            end
+        end)
+    end
+
     pizzaJobs.oldBoxer = Tab:AddToggle({
         Name = "Boxer",
         Default = false,
@@ -2782,6 +3090,7 @@ do
                 pizzaJobs.newBoxer:Set(false)
             end
             boxerEnabled = Value
+            if Value then notifyFetch() end
             if not Value or boxerWorkerRunning then
                 return
             end
@@ -2963,7 +3272,7 @@ do
                             didSomething = true
                             if placeBox(closedBox, CFrame.new(random:NextNumber(62.5, 70.5), 3.5, random:NextNumber(11, 25))) then
                                 task.wait(0.1)
-                                openBoxSmart(closedBox)
+                                if openBoxSmart(closedBox) then boxRemoteReady = true end
                             end
                         end
 
@@ -3000,13 +3309,13 @@ do
 end
 
 ------------------------------------------------------------------
--- NEW BOXER + NEW DELIVERY
+-- BOXER 2.0 + TP DELIVERY
 -- Boxer: open ONE box by hand after switching it on, then it boxes on its own and hands all its
 -- pizzas to Delivery at once (Neon first, then Golden, then the rest).
 -- Delivery: one teleport per house, waits for the cutscene, Neon houses first.
 -- On the Boxer account you type the Delivery name into the "Delivery Name" box (saved in the workspace folder).
 -- Delivery needs no names: it takes from whoever stands at the boxing table holding 2 or more pizzas,
--- which only New Boxer does.
+-- which only Boxer 2.0 does.
 ------------------------------------------------------------------
 do
     local Jobs = pizzaJobs
@@ -3422,9 +3731,9 @@ do
                 if root then
                     -- an error in one round is only printed, the next round goes on
                     local ok, err = pcall(boxerRound)
-                    if not ok then warn("[New Boxer] " .. tostring(err)) end
+                    if not ok then warn("[Boxer 2.0] " .. tostring(err)) end
                     ok, err = pcall(deliveryRound)
-                    if not ok then warn("[New Delivery] " .. tostring(err)) end
+                    if not ok then warn("[Tp Delivery] " .. tostring(err)) end
                 end
                 task.wait(0.9)
             end
@@ -3443,8 +3752,18 @@ do
         if on then
             askForNames()
             if Jobs.oldBoxer and Jobs.oldBoxer:Get() then Jobs.oldBoxer:Set(false) end
-            if not Jobs.openName then
-                Window:Notify({ Title = "New Boxer", Content = "Open one box by hand, then it starts.", Duration = 8 })
+            Jobs.fetchId = (Jobs.fetchId or 0) + 1
+            local id = Jobs.fetchId
+            if Jobs.openName then
+                Window:Notify({ Title = "Boxer 2.0", Content = "Remote already fetched, starting.", Duration = 4 })
+            else
+                Window:Notify({ Title = "Boxer 2.0", Content = "Open one box by hand to fetch the remote.", Duration = 10 })
+                task.spawn(function()
+                    while Jobs.boxer and id == Jobs.fetchId and not Jobs.openName do task.wait(0.2) end
+                    if Jobs.boxer and id == Jobs.fetchId then
+                        Window:Notify({ Title = "Boxer 2.0", Content = "Remote fetched, boxing now.", Duration = 4 })
+                    end
+                end)
             end
             startWorker()
         end
@@ -3465,9 +3784,9 @@ do
     end)
 
     Jobs.newBoxer = Tab:AddToggle({
-        Name = "New Boxer",
+        Name = "Boxer 2.0",
         Default = false,
-        Description = "Open one box by hand first. Gives all pizzas to New Delivery, Neon and Golden first",
+        Description = "Needed for the TP bypass delivery (Tp Delivery). Open one box by hand first",
         Callback = Jobs.setBoxer
     })
 
@@ -3735,7 +4054,7 @@ do
     ------------------------------------------------------------------
     local PathfindingService = game:GetService("PathfindingService")
     local UIS2 = game:GetService("UserInputService")
-    local LegitDelivery = { enabled = false, deliverAt = 1, runId = 0, delTick = 0, driver = nil, lastReset = 0, hadPizzas = false, lastSay = "", lastSayT = 0 }
+    local LegitDelivery = { enabled = false, deliverAt = 2, runId = 0, delTick = 0, driver = nil, lastReset = 0, hadPizzas = false, lastSay = "", lastSayT = 0 }
     local PICKUP_SPOT = Vector3.new(54.45, 4.02, -15)
     local KEYCODES = { w = Enum.KeyCode.W, a = Enum.KeyCode.A, s = Enum.KeyCode.S, d = Enum.KeyCode.D, space = Enum.KeyCode.Space }
 
@@ -4994,9 +5313,9 @@ do
 
     pizzaJobs.oldDelivery, pizzaJobs.legitDelivery = deliveryToggles.normal, deliveryToggles.legit
     pizzaJobs.newDelivery = Tab:AddToggle({
-        Name = "New Delivery",
+        Name = "Tp Delivery",
         Default = false,
-        Description = "Takes all pizzas from New Boxer, one teleport per house, waits for the cutscene",
+        Description = "TP bypass, should be safe. Needs Boxer 2.0 on another account",
         Callback = pizzaJobs.setDelivery
     })
 
@@ -5017,7 +5336,7 @@ do
         Name = "Legit Deliver At",
         Min = 1,
         Max = 50,
-        Default = 1,
+        Default = 2,
         Increment = 1,
         Suffix = " pizzas",
         Callback = function(Value)
@@ -5031,7 +5350,7 @@ Tab:AddSection("Supplier Stuff")
 do
     local network = Network
 
-    local refillAt, refillEnd = 99, 99
+    local refillAt, refillEnd = 97, 99
     local supplierSession = 0
     local supplierRefilling = false
 
@@ -5179,7 +5498,7 @@ do
 
     Tab:AddSlider({
         Name = "Refill at",
-        Min = 0, Max = 99, Default = 99, Increment = 1,
+        Min = 0, Max = 99, Default = 97, Increment = 1,
         Suffix = " supplies",
         Callback = function(v) refillAt = v end
     })
@@ -5192,7 +5511,7 @@ do
 end
 
 ------------------------------------------------------------------
--- Tab: Extra  (Halloween / Party / Pet / Legit Cashier / Teleports / Cameras / House / Reactor)
+-- Tab: Extra  (Halloween / Party / Pet / Teleports / Cameras / House / Reactor)
 ------------------------------------------------------------------
 local Tab = Tabs.Extra
 
@@ -5332,184 +5651,6 @@ Tab:AddButton({
     end
 })
 
-Tab:AddSection("Cashier")
-
-do
-    local cashier = {session = 0, ready = false, part = nil}
-
-    local function setupCashier()
-        if cashier.ready then return true end
-
-        local TARGET_REGISTER = workspace:WaitForChild("Register3")
-        local REACH_DISTANCE = 12
-        local CLICK_BUBBLE_DELAY_MS = 50
-        local SELECT_RESPONSE_DELAY_MS = 100
-        local ORDER_COMPLETE_DELAY_MS = 250
-        local MIN_CYCLE_DELAY_MS = 270
-        local MAX_CYCLE_DELAY_MS = 320
-
-        local function waitMs(ms) task.wait(ms / 1000) end
-
-        local EventHandler
-        for _, v in pairs(getgc()) do
-            if typeof(v) == "function" then
-                local info = debug.getinfo(v)
-                if info and info.name == "GetEventHandler" then
-                    EventHandler = v
-                    break
-                end
-            end
-        end
-        if not EventHandler then warn("[Cashier] GetEventHandler not found") return false end
-
-        local ok, Table2 = pcall(getupvalue, EventHandler, 1)
-        if not ok or type(Table2) ~= "table" then warn("[Cashier] Failed to get upvalue table") return false end
-
-        for i, v in pairs(Table2) do
-            if i == "OrderComplete" and typeof(v) == "table" and v.Remote then
-                v.Remote.Name = i
-            end
-        end
-
-        local Events = ReplicatedStorage:WaitForChild("Communication"):WaitForChild("Events")
-
-        local function FindChildByIndexSequence(Parent, IndexSequence)
-            local Current = Parent
-            for _, Index in ipairs(IndexSequence) do
-                if not Current then return nil end
-                Current = Current:FindFirstChild(tostring(Index))
-            end
-            return Current
-        end
-
-        local function GetDistanceToCustomer(customerHRP)
-            local char = LocalPlayer.Character
-            local hrp = char and char:FindFirstChild("HumanoidRootPart")
-            if not hrp or not customerHRP then return math.huge end
-            return (hrp.Position - customerHRP.Position).Magnitude
-        end
-
-        local InstantTalk = {Timeout = 8, LastHandled = {}}
-        InstantTalk.OrderConnection = workspace.GameService.RecivedCustomerOrder.OnClientEvent
-
-        function InstantTalk:CanTalkToCustomer(Customer)
-            local Head = Customer:FindFirstChild("Head")
-            if not Head then return false end
-
-            local bubblesGui = LocalPlayer.PlayerGui:FindFirstChild("CustomerBubbles")
-            local hasVisibleBubble = false
-            if bubblesGui then
-                for _, v in ipairs(bubblesGui:GetChildren()) do
-                    if v.Adornee == Head and v.Enabled then
-                        hasVisibleBubble = true
-                        break
-                    end
-                end
-            end
-
-            local dist = GetDistanceToCustomer(Customer:FindFirstChild("HumanoidRootPart"))
-            local last = self.LastHandled[Customer:GetDebugId()]
-            if last and tick() - last < 0.3 then return false end
-
-            return hasVisibleBubble and dist <= REACH_DISTANCE
-        end
-
-        function InstantTalk:HandleCustomer(Customer)
-            local correct = FindChildByIndexSequence(Customer, {"Head", "DialogSimple", "Correct"})
-            if not correct then return false end
-            local head = Customer.Head
-
-            workspace.Dialog:FireServer("ClickedBubble", head)
-            waitMs(CLICK_BUBBLE_DELAY_MS)
-            workspace.Dialog:FireServer("ResponseSelected", correct, head)
-            waitMs(SELECT_RESPONSE_DELAY_MS)
-
-            local OrderString
-            local conn
-            conn = self.OrderConnection:Connect(function(Order)
-                OrderString = Order
-                conn:Disconnect()
-            end)
-
-            local t = 0
-            repeat task.wait(0.1) t += 0.1 until OrderString or t >= self.Timeout
-
-            if OrderString then
-                waitMs(ORDER_COMPLETE_DELAY_MS)
-                Events.OrderComplete:FireServer(Customer, OrderString, TARGET_REGISTER)
-                Customer:SetAttribute("AlreadyHandled", true)
-                self.LastHandled[Customer:GetDebugId()] = tick()
-                return true
-            end
-
-            conn:Disconnect()
-            return false
-        end
-
-        function cashier.run(session)
-            while cashier.session == session do
-                local handled = false
-                for _, Customer in ipairs(workspace.Customers:GetChildren()) do
-                    if cashier.session ~= session then break end
-                    if InstantTalk:CanTalkToCustomer(Customer) then
-                        handled = InstantTalk:HandleCustomer(Customer)
-                        break
-                    end
-                end
-
-                if handled then
-                    waitMs(math.random(MIN_CYCLE_DELAY_MS, MAX_CYCLE_DELAY_MS))
-                else
-                    task.wait(0.05)
-                end
-            end
-        end
-
-        cashier.ready = true
-        return true
-    end
-
-    Tab:AddToggle({
-        Name = "Legit Cashier",
-        Default = false,
-        Callback = function(Value)
-            cashier.session += 1
-
-            if cashier.part then
-                cashier.part:Destroy()
-                cashier.part = nil
-            end
-
-            if not Value then
-                for _, p in ipairs(Players:GetPlayers()) do
-                    if p ~= Players.LocalPlayer and p.Character and p.Character.Parent == nil then
-                        p.Character.Parent = workspace
-                    end
-                end
-                return
-            end
-
-            if not setupCashier() then return end
-
-            local character = Players.LocalPlayer.Character or Players.LocalPlayer.CharacterAdded:Wait()
-            character:WaitForChild("HumanoidRootPart")
-            local size = character:GetExtentsSize()
-
-            local part = Instance.new("Part")
-            part.Size = Vector3.new(size.X, 0.2, size.Z)
-            part.Anchored = true
-            part.CanCollide = false
-            part.Color = Color3.fromRGB(0, 255, 0)
-            part.Material = Enum.Material.Neon
-            part.CFrame = CFrame.new(48.5161629, 3.80013371, 112.588791, -0.999803782, 7.88716221e-08, 0.0198089201, 7.8796603e-08, 1, -4.56750016e-09, -0.0198089201, -3.00572833e-09, -0.999803782)
-            part.Parent = workspace
-            cashier.part = part
-
-            task.spawn(cashier.run, cashier.session)
-        end
-    })
-end
-
 -- Teleports live in their own tab now
 do
     local TpTab = Tabs.Teleports
@@ -5616,6 +5757,11 @@ do
             BorderSizePixel = 0,
             Parent = Library._gui,
         }, { corner(10), stroke(Theme.Accent, 1.5, 0.45) })
+        -- narrow screens: shrink the bar and move it left so it fits completely
+        local screenWidth = workspace.CurrentCamera.ViewportSize.X
+        local zoom = math.min(UI.Scale, (screenWidth - 20) / width)
+        create("UIScale", { Scale = zoom, Parent = bar })
+        bar.Position = UDim2.fromOffset(math.clamp(screenWidth - width * zoom - 10, 10, 160), 10)
 
         -- title doubles as the drag handle
         local handle = create("TextLabel", {
@@ -6089,8 +6235,6 @@ local WORKER_URL = "https://bring.janoshroblox.workers.dev" -- your worker (set 
 local WORKER_KEY = "CorpseHub_bX7kQ2mZ9pL4" -- matches the SECRET on the worker
 local POLL_SECONDS = 8           -- how often each client checks the worker
 
-Tab:AddSection("Admin")
-
 do
     -- build a quick lookup from the list above: numbers are UserIds, everything else a name
     local byName, byId = {}, {}
@@ -6204,8 +6348,9 @@ do
         return ok, ok and "sent" or "the worker did not answer"
     end
 
-    -- runs one command on your own client. admins are never brought, kicked or blacklisted
+    -- runs one command on your own client. admins ignore every command, so they cannot command each other
     local function doAction(action, target, admin)
+        if isAdmin(LocalPlayer) then return end
         if action == "kickall" then
             if not isAdmin(LocalPlayer) then kickSelf() end
         elseif action == "kick" then
@@ -6317,53 +6462,62 @@ do
 
     local function notify(title, ok, msg) Window:Notify({ Title = title, Content = tostring(msg), Duration = 4 }) print("[" .. title .. "] " .. tostring(msg)) end
 
-    Tab:AddButton({
-        Name = "Bring All (also cross-age)",
-        Description = "Pulls everyone who runs the script to you, also players who cannot see your chat",
-        Callback = function() local _, m = sendAction("bring", "") notify("Bring All", nil, m) end
-    })
+    -- the admin controls are only built for the people in the ADMINS list
+    if isAdmin(LocalPlayer) then
+        Tab:AddSection("Admin")
 
-    Tab:AddTextbox({
-        Name = "Bring player (name, Enter)",
-        Default = "", Placeholder = "player name...",
-        Callback = function(v) if tostring(v):gsub("%s+", "") ~= "" then local _, m = sendAction("bring", v) notify("Bring", nil, tostring(v) .. ": " .. m) end end
-    })
+        Tab:AddButton({
+            Name = "Bring All (also cross-age)",
+            Description = "Pulls everyone who runs the script to you, also players who cannot see your chat",
+            Callback = function() local _, m = sendAction("bring", "") notify("Bring All", nil, m) end
+        })
 
-    Tab:AddTextbox({
-        Name = "Kick player (name, Enter)",
-        Default = "", Placeholder = "player name...",
-        Callback = function(v) if tostring(v):gsub("%s+", "") ~= "" then local _, m = sendAction("kick", v) notify("Kick", nil, tostring(v) .. ": " .. m) end end
-    })
+        Tab:AddTextbox({
+            Name = "Bring player (name, Enter)",
+            Default = "", Placeholder = "player name...",
+            Callback = function(v) if tostring(v):gsub("%s+", "") ~= "" then local _, m = sendAction("bring", v) notify("Bring", nil, tostring(v) .. ": " .. m) end end
+        })
 
-    Tab:AddButton({
-        Name = "Kick All",
-        Description = "Kicks everyone who runs the script out of the game (admins stay in)",
-        Callback = function() local _, m = sendAction("kickall") notify("Kick All", nil, m) end
-    })
+        Tab:AddTextbox({
+            Name = "Kick player (name, Enter)",
+            Default = "", Placeholder = "player name...",
+            Callback = function(v) if tostring(v):gsub("%s+", "") ~= "" then local _, m = sendAction("kick", v) notify("Kick", nil, tostring(v) .. ": " .. m) end end
+        })
 
-    Tab:AddTextbox({
-        Name = "Blacklist player (name, Enter)",
-        Default = "", Placeholder = "exact Roblox username...",
-        Callback = function(v) if tostring(v):gsub("%s+", "") ~= "" then local _, m = sendAction("blacklist", v) notify("Blacklist", nil, tostring(v) .. ": " .. m) end end
-    })
+        Tab:AddButton({
+            Name = "Kick All",
+            Description = "Kicks everyone who runs the script out of the game (admins stay in)",
+            Callback = function() local _, m = sendAction("kickall") notify("Kick All", nil, m) end
+        })
 
-    Tab:AddTextbox({
-        Name = "Unblacklist player (name, Enter)",
-        Default = "", Placeholder = "exact Roblox username...",
-        Callback = function(v) if tostring(v):gsub("%s+", "") ~= "" then local _, m = sendAction("unblacklist", v) notify("Unblacklist", nil, tostring(v) .. ": " .. m) end end
-    })
+        Tab:AddTextbox({
+            Name = "Blacklist player (name, Enter)",
+            Default = "", Placeholder = "exact Roblox username...",
+            Callback = function(v) if tostring(v):gsub("%s+", "") ~= "" then local _, m = sendAction("blacklist", v) notify("Blacklist", nil, tostring(v) .. ": " .. m) end end
+        })
 
-    Tab:AddTextbox({
-        Name = "Freeze player (name, Enter)",
-        Default = "", Placeholder = "player name (empty = all)...",
-        Callback = function(v) local _, m = sendAction("freeze", v) notify("Freeze", nil, (tostring(v) ~= "" and tostring(v) .. ": " or "") .. m) end
-    })
+        Tab:AddTextbox({
+            Name = "Unblacklist player (name, Enter)",
+            Default = "", Placeholder = "exact Roblox username...",
+            Callback = function(v) if tostring(v):gsub("%s+", "") ~= "" then local _, m = sendAction("unblacklist", v) notify("Unblacklist", nil, tostring(v) .. ": " .. m) end end
+        })
 
-    Tab:AddTextbox({
-        Name = "Unfreeze player (name, Enter)",
-        Default = "", Placeholder = "player name (empty = all)...",
-        Callback = function(v) local _, m = sendAction("unfreeze", v) notify("Unfreeze", nil, (tostring(v) ~= "" and tostring(v) .. ": " or "") .. m) end
-    })
+        Tab:AddTextbox({
+            Name = "Freeze player (name, Enter)",
+            Default = "", Placeholder = "player name (empty = all)...",
+            Callback = function(v) local _, m = sendAction("freeze", v) notify("Freeze", nil, (tostring(v) ~= "" and tostring(v) .. ": " or "") .. m) end
+        })
+
+        Tab:AddTextbox({
+            Name = "Unfreeze player (name, Enter)",
+            Default = "", Placeholder = "player name (empty = all)...",
+            Callback = function(v) local _, m = sendAction("unfreeze", v) notify("Unfreeze", nil, (tostring(v) ~= "" and tostring(v) .. ": " or "") .. m) end
+        })
+    else
+        -- everybody else only gets the switch below. same id as before, so saved configs keep working
+        local S = Tab:AddSection("Admin Commands")
+        S.Group.Id = (Tab.Tab.IdName or Tab.Tab.Name) .. "/Admin"
+    end
 
     Tab:AddToggle({
         Name = "Listen for admin commands",
@@ -7710,12 +7864,21 @@ task.spawn(function()
 		btn.LayoutOrder = settings.LayoutOrder + 1
 		btn.Text, btn.Font, btn.TextSize, btn.Visible = MENU_LETTER, Enum.Font.GothamBold, 18, true
 		local icon = btn:FindFirstChild('Icon')
-		if icon then icon.Visible = false end
+		local logo = tostring(LOGO_ID):match('%d+')
+		if icon and logo and (icon:IsA('ImageLabel') or icon:IsA('ImageButton')) then
+			btn.Text = ''
+			icon.Image = 'rbxthumb://type=Asset&id=' .. logo .. '&w=420&h=420' -- works with the decal ID
+			icon.ImageRectOffset, icon.ImageRectSize = Vector2.zero, Vector2.zero
+			icon.ImageColor3, icon.ImageTransparency, icon.ScaleType, icon.Visible = Color3.new(1, 1, 1), 0, Enum.ScaleType.Fit, true
+		elseif icon then
+			icon.Visible = false
+		end
 		btn.Parent = menu
 		return btn
 	end)
 	if ok and button then
-		button.Activated:Connect(function() UI:Show(not main.Visible) end)
+		UI.HasMenuButton, back.Visible = true, false
+		button.Activated:Connect(function() UI:Show(not UI.Open) end)
 		gui.Destroying:Connect(function() pcall(function() button:Destroy() end) end)
 	else
 		warn('[corpse] game menu button not found, use ' .. UI.Key.Name .. ' to open/close')
@@ -7729,11 +7892,11 @@ if UIS.TouchEnabled then
 	})
 	make('UICorner', fb, { CornerRadius = UDim.new(1, 0) })
 	outline(fb, UI.Accent)
-	on(fb.Activated, function() UI:Show(not main.Visible) end)
+	on(fb.Activated, function() UI:Show(not UI.Open) end)
 end
 
 
-Window:Notify({ Title = 'corpse', Content = 'Loaded. Credits: corpsec and xaiea10', Duration = 5 })
+Window:Notify({ Title = NAME, Content = 'Loaded. Credits: corpsec and xaiea10', Duration = 5 })
 
 ------------------------------------------------------------ settings and log
 local settings = UI:Tab('Settings')
@@ -7744,7 +7907,7 @@ menu:Toggle('Hotkey list', true, function(state)
 	showKeys = state
 	drawKeys()
 end, { tip = 'Small list of all toggles that have a hotkey' })
-menu:Color('Accent', ACCENT, function(c) UI:SetAccent(c) end)
+menu:Color('Switch color', ACCENT, function(c) UI:SetAccent(c) end)
 menu:Button('Unload', function() UI:Destroy() end)
 
 local configs = settings:Group('Configs', 2)
